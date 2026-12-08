@@ -924,36 +924,140 @@ $mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
   textarea.ant-input { resize: none; background: transparent !important; border-color: transparent !important; padding-left: 2px; color: var(--foreground) !important; }
 }
 
-// Items
-.qi-table-wrap { overflow-x: auto; }
-.qi-cards-wrap { display: none; }
-.qi-table {
-  width: 100%;
-  min-width: 760px;
-  border-collapse: separate;
-  border-spacing: 0;
-  th {
-    padding: 9px 8px;
-    background: var(--muted);
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    text-align: left;
-    white-space: nowrap;
-    color: var(--muted-foreground);
-    &:first-child { padding-left: 18px; }
-    &:last-child { padding-right: 18px; }
-    &.num { text-align: right; }
-  }
-  td { padding: 8px 8px; vertical-align: top; border-top: 1px solid var(--border); &:first-child { padding-left: 18px; } &:last-child { padding-right: 18px; } }
-  tbody tr { transition: background 0.12s; &:hover { background: color-mix(in srgb, var(--qp-accent) 3%, var(--card)); } }
+// Items — laid out by the room the section has (container queries; the
+// sidebar counts), so every box is wide enough to show what was typed:
+//   ≥ 1060px  one line per item, with column titles
+//   700–1059  two lines: the item name, then HSN · Qty · Unit · Rate · Disc · Net · Amount (labelled)
+//   < 700     a card: two or three fields a line, Net rate and Amount as chips
+.qi-list { container: qi / inline-size; }
+.qi-head,
+.qi-row {
+  display: grid;
+  // Number boxes sized to show 8-digit HSNs, 4-digit quantities, units like PAIR, ₹1,23,456.50 rates.
+  grid-template-columns: 22px minmax(220px, 1fr) 100px 74px 72px 116px 78px 100px 116px 32px;
+  grid-template-areas: "num name hsn qty unit rate disc net amt del";
+  column-gap: 8px;
+  padding: 8px 18px;
+}
+.qi-head {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  background: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  .num { text-align: right; }
+}
+.qi-row {
+  row-gap: 8px;
+  align-items: start;
+  border-top: 1px solid var(--border);
+  transition: background 0.12s;
+  &:hover { background: color-mix(in srgb, var(--qp-accent) 3%, var(--card)); }
   .ant-form-item { margin-bottom: 0 !important; }
   .ant-form-item-explain { font-size: 11px; }
+  .ant-input-number { width: 100%; }
+  input { font-variant-numeric: tabular-nums; }
 }
-.qi-row-num { width: 30px; padding-top: 14px !important; font-size: 12px; font-weight: 800; color: var(--muted-foreground); }
-.qi-calc { padding-top: 13px !important; text-align: right; white-space: nowrap; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted-foreground); &.total { font-weight: 800; color: var(--foreground); } }
-.qi-action-cell { width: 44px; text-align: right; padding-top: 10px !important; }
+.qi-head > :first-child, .qi-num { grid-area: num; }
+.qi-f-name { grid-area: name; min-width: 0; }
+.qi-f-hsn { grid-area: hsn; }
+.qi-f-qty { grid-area: qty; }
+.qi-f-unit { grid-area: unit; }
+.qi-f-rate { grid-area: rate; }
+.qi-f-disc { grid-area: disc; }
+.qi-f-net { grid-area: net; }
+.qi-f-amt { grid-area: amt; }
+.qi-f-del { grid-area: del; display: flex; justify-content: flex-end; padding-top: 1px; }
+.qi-f { min-width: 0; }
+.qi-num { padding-top: 6px; font-size: 12px; font-weight: 800; color: var(--muted-foreground); }
+// A label over each box — shown only when the item no longer fits on one line.
+.qi-lab { display: none; margin-bottom: 3px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; color: var(--muted-foreground); white-space: nowrap; }
+.qi-calc {
+  padding-top: 6px;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  &.total { font-weight: 800; color: var(--foreground); }
+}
+
+// Two lines: the name gets the whole first line.
+@container qi (max-width: 1059px) {
+  .qi-head { display: none; }
+  .qi-row {
+    grid-template-columns: 22px 1fr 0.8fr 0.75fr 1.2fr 0.8fr 1fr 1.15fr 32px;
+    grid-template-areas:
+      "num name name name name name name name del"
+      ".   hsn  qty  unit rate disc net  amt  .";
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .qi-lab { display: block; }
+  .qi-num { padding-top: 22px; }
+  .qi-f-del { padding-top: 19px; }
+  .qi-calc { padding-top: 0; > span:last-child { display: block; padding-top: 6px; } }
+}
+
+// Phones: a card per item.
+@container qi (max-width: 699px) {
+  .qi-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      "num  num  del"
+      "name name name"
+      "hsn  qty  unit"
+      "rate disc net"
+      "amt  amt  amt";
+    margin: 0 14px 12px;
+    padding: 10px 12px 12px;
+    row-gap: 10px;
+    column-gap: 10px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--muted) 30%, var(--card));
+    &:hover { background: color-mix(in srgb, var(--muted) 30%, var(--card)); }
+  }
+  .qi-head + .qi-row { margin-top: 12px; }
+  .qi-num { padding-top: 4px; font-size: 12px; color: var(--qp-accent); &::before { content: "Item "; } }
+  .qi-f-del { padding-top: 0; }
+  // Net rate and amount as chips.
+  .qi-calc {
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    text-align: left;
+    .qi-lab { margin-bottom: 1px; }
+    > span:last-child { padding-top: 0; font-size: 14px; }
+    &.total {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-color: color-mix(in srgb, var(--qp-accent) 30%, transparent);
+      background: color-mix(in srgb, var(--qp-accent) 7%, var(--card));
+      .qi-lab { margin: 0; }
+      > span:last-child { color: var(--qp-accent); font-size: 15px; }
+    }
+  }
+}
+@container qi (max-width: 419px) {
+  .qi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "num  del"
+      "name name"
+      "hsn  qty"
+      "unit rate"
+      "disc net"
+      "amt  amt";
+  }
+}
 .qi-del {
   width: 30px;
   height: 30px;
@@ -988,30 +1092,6 @@ $mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
   &:hover { background: color-mix(in srgb, var(--qp-accent) 11%, var(--card)); }
 }
 .qi-sum { font-size: 12.5px; color: var(--muted-foreground); b { color: var(--foreground); font-size: 15px; font-weight: 800; margin-left: 6px; font-variant-numeric: tabular-nums; } }
-.qi-item-card {
-  position: relative;
-  margin-bottom: 12px;
-  padding: 12px 12px 4px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--muted) 30%, var(--card));
-  .ant-form-item { margin-bottom: 10px !important; }
-}
-.qi-item-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.qi-item-num { font-size: 12px; font-weight: 800; color: var(--qp-accent); }
-.qi-totals-strip { display: flex; gap: 8px; margin: 2px 0 10px; }
-.qi-total-chip {
-  flex: 1;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  text-align: center;
-  span { display: block; font-size: 10px; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted-foreground); }
-  b { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
-  &.accent { border-color: color-mix(in srgb, var(--qp-accent) 30%, transparent); background: color-mix(in srgb, var(--qp-accent) 7%, var(--card)); b { color: var(--qp-accent); } }
-}
-
 // The same editor making an invoice without a quotation: what it bills (a challan), and its dispatch fields.
 .qf-banner {
   display: flex;
@@ -1142,8 +1222,6 @@ $mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
   .qf-grid-2 { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media (max-width: 767px) {
-  .qi-table-wrap { display: none; }
-  .qi-cards-wrap { display: block; padding: 4px 14px 0; }
   .qf-section-head { padding: 14px 14px 2px; }
   .qf-section-body { padding: 12px 14px 14px; }
   .qi-foot { padding: 12px 14px 14px; }

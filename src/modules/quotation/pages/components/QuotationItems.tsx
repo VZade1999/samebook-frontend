@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Form, AutoComplete, Input, InputNumber, Row, Col, Spin, Tooltip } from "antd";
+import { Form, AutoComplete, Input, InputNumber, Spin, Tooltip } from "antd";
 import { DeleteOutlined, PlusOutlined, ShoppingCartOutlined, ShoppingOutlined } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
 import debounce from "lodash/debounce";
@@ -59,13 +59,21 @@ interface ItemRowProps {
   onRemove: (name: number) => void;
 }
 
-const DesktopItemRow: React.FC<ItemRowProps> = React.memo(({
+/**
+ * One item, laid out by the room the Items section has (CSS container
+ * queries in quotation.scss, not the screen size — the sidebar matters):
+ * one line when wide; two lines (name, then the numbers) on smaller laptops
+ * and tablets; a card on phones. Every field is rendered once, and the
+ * number boxes are wide enough to show what was typed.
+ */
+const ItemRow: React.FC<ItemRowProps> = React.memo(({
   name, index, itemOptions, searchLoading, onItemSelect, onItemNameSearch, onQtyChange, onPriceChange, onDiscountChange, onRemove,
 }) => (
-  <tr>
-    <td className="qi-row-num">{index + 1}</td>
-    <td>
-      <Form.Item name={[name, "itemName"]} rules={[{ required: true, message: "Required" }]}>
+  <div className="qi-row" role="group" aria-label={`Item ${index + 1}`}>
+    <span className="qi-num">{index + 1}</span>
+    <div className="qi-f qi-f-name">
+      <span className="qi-lab" aria-hidden>Item</span>
+      <Form.Item name={[name, "itemName"]} rules={[{ required: true, message: "Enter the item" }]}>
         <AutoComplete
           placeholder="Search or type an item"
           options={itemOptions}
@@ -73,129 +81,62 @@ const DesktopItemRow: React.FC<ItemRowProps> = React.memo(({
           onSelect={(value, option) => onItemSelect(value, option as Partial<ItemOption>, index)}
           filterOption={false}
           notFoundContent={searchLoading ? <Spin size="small" /> : "Type to search products"}
-          style={{ width: "100%", minWidth: 180 }}
+          style={{ width: "100%" }}
           aria-label={`Item ${index + 1} name`}
         />
       </Form.Item>
-    </td>
-    <td>
+    </div>
+    <div className="qi-f qi-f-hsn">
+      <span className="qi-lab" aria-hidden>HSN</span>
       <Form.Item name={[name, "hsn_code"]} rules={[{ required: true, message: "Required" }]}>
-        <Input placeholder="HSN" aria-label={`Item ${index + 1} HSN code`} />
+        <Input placeholder="HSN" inputMode="numeric" aria-label={`Item ${index + 1} HSN code`} />
       </Form.Item>
-    </td>
-    <td>
-      <Form.Item name={[name, "quantity"]} rules={[{ required: true, message: "Req." }]}>
-        <InputNumber min={1} style={{ width: "100%" }} onChange={() => onQtyChange(index)} aria-label={`Item ${index + 1} quantity`} />
+    </div>
+    <div className="qi-f qi-f-qty">
+      <span className="qi-lab" aria-hidden>Qty</span>
+      <Form.Item name={[name, "quantity"]} rules={[{ required: true, message: "Required" }]}>
+        <InputNumber min={1} controls={false} inputMode="decimal" style={{ width: "100%" }} onChange={() => onQtyChange(index)} aria-label={`Item ${index + 1} quantity`} />
       </Form.Item>
-    </td>
-    <td>
-      {/* Unit is populated exclusively from onItemSelect above. No onChange
-          here — the user can still type/edit freely, but typing never
-          re-derives the value from the catalog. */}
+    </div>
+    <div className="qi-f qi-f-unit">
+      <span className="qi-lab" aria-hidden>Unit</span>
+      {/* Unit is filled from the catalogue pick; typing never re-derives it. */}
       <Form.Item name={[name, "unit"]} rules={[{ required: true, message: "Required" }]}>
         <Input placeholder="pcs" aria-label={`Item ${index + 1} unit`} />
       </Form.Item>
-    </td>
-    <td>
-      <Form.Item name={[name, "price"]} rules={[{ required: true, message: "Req." }]}>
-        <InputNumber min={0} step={0.01} style={{ width: "100%" }} prefix="₹" onChange={() => onPriceChange(index)} aria-label={`Item ${index + 1} rate`} />
+    </div>
+    <div className="qi-f qi-f-rate">
+      <span className="qi-lab" aria-hidden>Rate (₹)</span>
+      <Form.Item name={[name, "price"]} rules={[{ required: true, message: "Required" }]}>
+        <InputNumber min={0} step={0.01} controls={false} inputMode="decimal" style={{ width: "100%" }} onChange={() => onPriceChange(index)} aria-label={`Item ${index + 1} rate`} />
       </Form.Item>
-    </td>
-    <td>
+    </div>
+    <div className="qi-f qi-f-disc">
+      <span className="qi-lab" aria-hidden>Disc. %</span>
       <Form.Item name={[name, "discount"]}>
-        <InputNumber min={0} max={100} step={0.01} style={{ width: "100%" }} suffix="%" onChange={() => onDiscountChange(index)} aria-label={`Item ${index + 1} discount percent`} />
+        <InputNumber min={0} max={100} step={0.01} controls={false} inputMode="decimal" style={{ width: "100%" }} onChange={() => onDiscountChange(index)} aria-label={`Item ${index + 1} discount percent`} />
       </Form.Item>
-    </td>
-    <td className="qi-calc">
-      <Form.Item name={[name, "discounted_price"]} hidden><InputNumber /></Form.Item>
+    </div>
+    <div className="qi-f qi-f-net qi-calc">
+      <span className="qi-lab" aria-hidden>Net rate</span>
       <RowFigure index={index} field="discounted_price" />
-    </td>
-    <td className="qi-calc total">
-      <Form.Item name={[name, "total"]} hidden><InputNumber /></Form.Item>
+    </div>
+    <div className="qi-f qi-f-amt qi-calc total">
+      <span className="qi-lab" aria-hidden>Amount</span>
       <RowFigure index={index} field="total" />
-    </td>
-    <td className="qi-action-cell">
+    </div>
+    <div className="qi-f-del">
       <Tooltip title="Remove item">
         <button type="button" className="qi-del" onClick={() => onRemove(name)} aria-label={`Remove item ${index + 1}`}>
           <DeleteOutlined />
         </button>
       </Tooltip>
-    </td>
-  </tr>
-));
-DesktopItemRow.displayName = "DesktopItemRow";
-
-const MobileItemCard: React.FC<ItemRowProps> = React.memo(({
-  name, index, itemOptions, searchLoading, onItemSelect, onItemNameSearch, onQtyChange, onPriceChange, onDiscountChange, onRemove,
-}) => (
-  <div className="qi-item-card">
-    <div className="qi-item-card-head">
-      <span className="qi-item-num">Item {index + 1}</span>
-      <button type="button" className="qi-del" onClick={() => onRemove(name)} aria-label={`Remove item ${index + 1}`}>
-        <DeleteOutlined />
-      </button>
     </div>
-
-    <Form.Item label="Item name" name={[name, "itemName"]} rules={[{ required: true, message: "Please enter item name" }]}>
-      <AutoComplete
-        placeholder="Search or type an item…"
-        options={itemOptions}
-        onSearch={onItemNameSearch}
-        onSelect={(value, option) => onItemSelect(value, option as Partial<ItemOption>, index)}
-        filterOption={false}
-        notFoundContent={searchLoading ? <Spin size="small" /> : "Type to search products"}
-        style={{ width: "100%" }}
-      />
-    </Form.Item>
-
-    <Row gutter={10}>
-      <Col span={10}>
-        <Form.Item label="HSN code" name={[name, "hsn_code"]} rules={[{ required: true, message: "Required" }]}>
-          <Input placeholder="e.g. 8471" />
-        </Form.Item>
-      </Col>
-      <Col span={7}>
-        <Form.Item label="Qty" name={[name, "quantity"]} rules={[{ required: true, message: "Required" }]}>
-          <InputNumber min={1} style={{ width: "100%" }} onChange={() => onQtyChange(index)} />
-        </Form.Item>
-      </Col>
-      <Col span={7}>
-        <Form.Item label="Unit" name={[name, "unit"]} rules={[{ required: true, message: "Required" }]}>
-          <Input placeholder="pcs" />
-        </Form.Item>
-      </Col>
-    </Row>
-
-    <Row gutter={10}>
-      <Col span={12}>
-        <Form.Item label="Rate (₹)" name={[name, "price"]} rules={[{ required: true, message: "Required" }]}>
-          <InputNumber min={0} step={0.01} style={{ width: "100%" }} onChange={() => onPriceChange(index)} />
-        </Form.Item>
-      </Col>
-      <Col span={12}>
-        <Form.Item label="Discount (%)" name={[name, "discount"]}>
-          <InputNumber min={0} max={100} step={0.01} style={{ width: "100%" }} onChange={() => onDiscountChange(index)} />
-        </Form.Item>
-      </Col>
-    </Row>
-
-    <div className="qi-totals-strip">
-      <div className="qi-total-chip">
-        <span>Net rate</span>
-        <RowFigure index={index} field="discounted_price" />
-      </div>
-      <div className="qi-total-chip accent">
-        <span>Amount</span>
-        <b><RowFigure index={index} field="total" /></b>
-      </div>
-    </div>
-
-    {/* Hidden fields keep values synced */}
     <Form.Item name={[name, "discounted_price"]} hidden><InputNumber /></Form.Item>
     <Form.Item name={[name, "total"]} hidden><InputNumber /></Form.Item>
   </div>
 ));
-MobileItemCard.displayName = "MobileItemCard";
+ItemRow.displayName = "ItemRow";
 
 const QuotationItems: React.FC = () => {
   const form = Form.useFormInstance();
@@ -342,51 +283,31 @@ const QuotationItems: React.FC = () => {
           addRef.current = add;
           return (
             <>
-              {/* ─── DESKTOP TABLE ─── */}
-              <div className="qi-table-wrap">
-                <table className="qi-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 30 }}>#</th>
-                      <th style={{ minWidth: 200 }}>Item</th>
-                      <th style={{ width: 110 }}>HSN</th>
-                      <th style={{ width: 84 }}>Qty</th>
-                      <th style={{ width: 84 }}>Unit</th>
-                      <th style={{ width: 124 }}>Rate</th>
-                      <th style={{ width: 96 }}>Disc.</th>
-                      <th style={{ width: 104 }} className="num">Net rate</th>
-                      <th style={{ width: 118 }} className="num">Amount</th>
-                      <th style={{ width: 44 }} aria-label="Actions"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fields.length === 0 ? (
-                      <tr>
-                        <td colSpan={10}>
-                          <div className="qi-empty">
-                            <span className="qi-empty-icon"><ShoppingOutlined /></span>
-                            <b>No items yet</b>
-                            <span>Add the products or services you are quoting for.</span>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
-                      fields.map(({ key, name }, index) => <DesktopItemRow key={key} name={name} index={index} {...rowProps} />)
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* ─── MOBILE CARDS ─── */}
-              <div className="qi-cards-wrap">
-                {fields.length === 0 && (
+              <div className="qi-list">
+                {fields.length === 0 ? (
                   <div className="qi-empty">
                     <span className="qi-empty-icon"><ShoppingOutlined /></span>
                     <b>No items yet</b>
-                    <span>Tap “Add item” to begin.</span>
+                    <span>Add the products or services you are quoting for.</span>
                   </div>
+                ) : (
+                  <>
+                    {/* Column titles: only when each item fits on one line. */}
+                    <div className="qi-head" aria-hidden>
+                      <span>#</span>
+                      <span>Item</span>
+                      <span>HSN</span>
+                      <span>Qty</span>
+                      <span>Unit</span>
+                      <span>Rate (₹)</span>
+                      <span>Disc. %</span>
+                      <span className="num">Net rate</span>
+                      <span className="num">Amount</span>
+                      <span />
+                    </div>
+                    {fields.map(({ key, name }, index) => <ItemRow key={key} name={name} index={index} {...rowProps} />)}
+                  </>
                 )}
-                {fields.map(({ key, name }, index) => <MobileItemCard key={key} name={name} index={index} {...rowProps} />)}
               </div>
 
               <div className="qi-foot">
