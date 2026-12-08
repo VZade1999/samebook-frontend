@@ -2,18 +2,22 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Dropdown, Tooltip, message as toast } from "antd";
 import {
   ArrowDownOutlined,
+  CheckSquareOutlined,
   ClockCircleOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   EllipsisOutlined,
   ExclamationCircleOutlined,
+  PhoneOutlined,
   RollbackOutlined,
   SmileOutlined,
   StopOutlined,
+  VideoCameraOutlined,
 } from "@ant-design/icons";
-import { type ChatDetail, type ChatMessage, clockTime, dayKey, dayLabel } from "./api";
+import { type ChatDetail, type ChatMessage, callWords, clockTime, dayKey, dayLabel } from "./api";
 import { Avatar, MessageFiles, QUICK_REACTIONS, RichText, toneFor } from "./ChatBits";
+import { RecordCards } from "./ChatRecords";
 
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
@@ -50,6 +54,10 @@ interface Props {
   onJumpTo: (id: number) => void;
   onAtBottom: (atBottom: boolean) => void;
   typingNames: string[];
+  /** Offered when this person may create tasks. */
+  onMakeTask?: (m: ChatMessage) => void;
+  /** 1-to-1 chats: call the other person again from a call in the history. */
+  onCallBack?: (kind: "voice" | "video") => void;
 }
 
 const ChatThread: React.FC<Props> = ({
@@ -70,6 +78,8 @@ const ChatThread: React.FC<Props> = ({
   onJumpTo,
   onAtBottom,
   typingNames,
+  onMakeTask,
+  onCallBack,
 }) => {
   const box = useRef<HTMLDivElement>(null);
   const [actionsFor, setActionsFor] = useState<number | null>(null);
@@ -205,18 +215,55 @@ const ChatThread: React.FC<Props> = ({
       );
       continue;
     }
+    if (m.kind === "CALL" && m.call && !m.deleted) {
+      // A call in the history: who called, how it went, and call back.
+      const w = callWords(m.call, me);
+      const callMine = m.sender?.id === me;
+      const over = !["ringing", "ongoing"].includes(m.call.status);
+      const callKind = m.call.kind;
+      rows.push(
+        <div key={m.id} data-mid={m.id} className={`cx-msg cx-callrow${callMine ? " mine" : ""}${highlightId === m.id ? " flash" : ""}`}>
+          {!callMine && (
+            <span className="cx-msg-av">
+              <Avatar name={m.sender?.name || "?"} id={m.sender?.id} size="sm" />
+            </span>
+          )}
+          <div className="cx-msg-col">
+            {conv.kind === "GROUP" && !callMine && <span className={`cx-msg-name t-${toneFor(m.sender?.id)}`}>{m.sender?.name}</span>}
+            <div className={`cx-callcard${w.missed ? " missed" : ""}${over ? "" : " live"}`}>
+              <span className="cx-callcard-icon">{callKind === "video" ? <VideoCameraOutlined /> : <PhoneOutlined />}</span>
+              <span className="cx-callcard-text">
+                <b>{w.title}</b>
+                <em>
+                  {w.sub} · {clockTime(m.created_at)}
+                </em>
+              </span>
+              {onCallBack && over && (
+                <button type="button" className="cx-callback" onClick={() => onCallBack(callKind)}>
+                  {w.missed ? "Call back" : "Call again"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+      );
+      continue;
+    }
     const before = messages[i - 1];
     const after = messages[i + 1];
     const mine = m.sender?.id === me;
     const t = new Date(m.created_at || 0).getTime();
+    const standalone = (x: ChatMessage) => x.kind === "SYSTEM" || x.kind === "CALL";
     const joinsPrev =
-      !!before && before.kind !== "SYSTEM" && before.sender?.id === m.sender?.id && dayKey(before.created_at) === day && t - new Date(before.created_at || 0).getTime() < GROUP_GAP_MS && !(firstUnreadId && m.id === firstUnreadId);
+      !!before && !standalone(before) && before.sender?.id === m.sender?.id && dayKey(before.created_at) === day && t - new Date(before.created_at || 0).getTime() < GROUP_GAP_MS && !(firstUnreadId && m.id === firstUnreadId);
     const joinsNext =
-      !!after && after.kind !== "SYSTEM" && after.sender?.id === m.sender?.id && dayKey(after.created_at) === day && new Date(after.created_at || 0).getTime() - t < GROUP_GAP_MS && !(firstUnreadId && after.id === firstUnreadId);
+      !!after && !standalone(after) && after.sender?.id === m.sender?.id && dayKey(after.created_at) === day && new Date(after.created_at || 0).getTime() - t < GROUP_GAP_MS && !(firstUnreadId && after.id === firstUnreadId);
     const showName = conv.kind === "GROUP" && !mine && !joinsPrev;
     const open = actionsFor === m.id;
     const canAct = !m.deleted && !m.pending && !m.failed && !conv.as_admin;
+    const refs = m.refs || [];
     const menu = [
+      onMakeTask && m.kind === "TEXT" ? { key: "task", icon: <CheckSquareOutlined />, label: "Make a task", onClick: () => onMakeTask(m) } : null,
       m.body ? { key: "copy", icon: <CopyOutlined />, label: "Copy text", onClick: () => copy(m) } : null,
       mine && m.kind === "TEXT" && !m.deleted && m.body !== null ? { key: "edit", icon: <EditOutlined />, label: "Edit", onClick: () => onEdit(m) } : null,
       (mine || conv.can.delete_any) && !m.deleted ? { key: "delete", icon: <DeleteOutlined />, label: mine ? "Delete" : "Delete (Admin)", danger: true, onClick: () => onDelete(m) } : null,
@@ -233,7 +280,7 @@ const ChatThread: React.FC<Props> = ({
           {showName && <span className={`cx-msg-name t-${toneFor(m.sender?.id)}`}>{m.sender?.name}</span>}
           <div className="cx-bubble-row">
             <div
-              className={`cx-bubble${m.deleted ? " deleted" : ""}${m.files.length && !m.body ? " files-only" : ""}`}
+              className={`cx-bubble${m.deleted ? " deleted" : ""}${m.files.length && !m.body ? " files-only" : ""}${refs.length && !m.body && !m.files.length ? " cards-only" : ""}`}
               onClick={() => {
                 if (window.matchMedia("(hover: none)").matches && canAct) setActionsFor(open ? null : m.id);
               }}
@@ -253,9 +300,10 @@ const ChatThread: React.FC<Props> = ({
                   {m.files.length > 0 && <MessageFiles files={m.files} />}
                   {m.body && (
                     <span className="cx-text">
-                      <RichText text={m.body} mentions={mentionable.filter((x) => m.mentions.includes(x.id))} me={me} />
+                      <RichText text={m.body} mentions={mentionable.filter((x) => m.mentions.includes(x.id))} me={me} records={refs} />
                     </span>
                   )}
+                  {refs.length > 0 && <RecordCards refs={refs} />}
                 </>
               )}
               <span className="cx-meta">

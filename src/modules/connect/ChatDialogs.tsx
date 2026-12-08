@@ -53,7 +53,7 @@ const PeoplePicker: React.FC<{
             </li>
           );
         })}
-        {!list.length && <li className="cx-pick-empty">{people.length <= 1 ? "Nobody else in your company can chat yet. Ask your Admin to give their roles “Chat & Meetings”." : "No one matches that search."}</li>}
+        {!list.length && <li className="cx-pick-empty">{people.length <= 1 ? "You're the only one in your company so far. Add colleagues under Users, and they can chat straight away." : "No one matches that search."}</li>}
       </ul>
     </div>
   );

@@ -87,6 +87,111 @@ export interface ChatReaction {
   users: number[];
 }
 
+/** Records a message can point to (shown as cards that open them). */
+export type RecordType = "quotation" | "invoice" | "customer" | "task";
+export const RECORD_TYPES: RecordType[] = ["quotation", "invoice", "customer", "task"];
+export const RECORD_NAME: Record<RecordType, string> = { quotation: "Quotation", invoice: "Invoice", customer: "Customer", task: "Task" };
+/** What someone needs to see each kind (the same as its own page). */
+export const RECORD_PERMISSION: Record<RecordType, string> = {
+  quotation: "quotations.view",
+  invoice: "invoices.view",
+  customer: "customers.view",
+  task: "tasks.view",
+};
+export const MAX_REFS = 5;
+
+/** A record on a message: which one and its label when it was sent. */
+export interface RecordRef {
+  type: RecordType;
+  id: number;
+  label: string;
+}
+
+/** A record as the person looking may see it (worked out by the server for them). */
+export interface RecordCard {
+  type: RecordType;
+  id: number;
+  access: "ok" | "locked" | "missing";
+  label?: string;
+  title?: string | null;
+  sub?: string | null;
+  status?: string | null;
+  amount?: number | null;
+  balance?: number | null;
+  date?: string | null;
+  due?: string | null;
+  overdue?: boolean;
+  priority?: string | null;
+  assignee?: string | null;
+  link?: string;
+  note?: string;
+}
+
+export const refKey = (r: { type: string; id: number }) => `${r.type}:${r.id}`;
+
+/** A call, saved on a chat message of kind CALL (its state as it stands now). */
+export interface CallInfo {
+  kind: "voice" | "video";
+  mode: "p2p";
+  status: "ringing" | "ongoing" | "ended" | "missed" | "declined" | "cancelled" | "failed";
+  by: number;
+  started_at: string;
+  answered_at?: string | null;
+  answered_by?: number | null;
+  ended_at?: string | null;
+  duration?: number | null;
+  reason?: string | null;
+  devices?: { caller?: string | null; callee?: string | null };
+}
+
+export interface CallConfig {
+  available: boolean;
+  relay: boolean;
+  ring_seconds: number;
+  reason?: string;
+}
+
+export interface IceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/** 252 → "4:12". */
+export const durationText = (sec: number | null | undefined) => {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+};
+
+/** How a call reads in the chat, from where the viewer stands (same words as the server's previews). */
+export const callWords = (c: CallInfo, me: number | null): { title: string; sub: string; missed: boolean; line: string } => {
+  const video = c.kind === "video";
+  const Kind = video ? "Video call" : "Voice call";
+  const what = video ? "video call" : "voice call";
+  const icon = video ? "📹" : "📞";
+  const mine = me != null && Number(me) === Number(c.by);
+  const say = (title: string, sub: string, line: string, missed = false) => ({ title, sub, line: `${icon} ${line}`, missed });
+  switch (c.status) {
+    case "ringing":
+      return mine ? say("Calling…", Kind, "Calling…") : say(`Incoming ${what}`, "Ringing", `Incoming ${what}`);
+    case "ongoing":
+      return say(Kind, "In progress", `${Kind} · now`);
+    case "ended":
+      return say(Kind, c.duration != null ? durationText(c.duration) : "Ended", `${Kind}${c.duration != null ? ` · ${durationText(c.duration)}` : ""}`);
+    case "failed":
+      return say(Kind, "Couldn't connect", `${Kind} · couldn't connect`);
+    case "declined":
+      return mine
+        ? say(Kind, c.reason === "busy" ? "Busy" : "Declined", `${Kind} · ${c.reason === "busy" ? "busy" : "declined"}`)
+        : say(`Declined ${what}`, "You declined", `Declined ${what}`);
+    default:
+      return mine ? say(Kind, "No answer", `${Kind} · no answer`) : say(`Missed ${what}`, "Tap to call back", `Missed ${what}`, true);
+  }
+};
+
 export interface ChatMessage {
   id: number;
   conversation_id: number;
@@ -95,6 +200,10 @@ export interface ChatMessage {
   body: string | null;
   mentions: number[];
   files: ChatFile[];
+  /** Quotations, invoices, customers or tasks linked on the message. */
+  refs?: RecordRef[];
+  /** For kind CALL: the call. */
+  call?: CallInfo | null;
   reactions: ChatReaction[];
   reply_to: { id: number; sender_name?: string | null; preview?: string; deleted?: boolean; missing?: boolean } | null;
   client_id: string | null;
@@ -181,10 +290,46 @@ export const chatApi = {
   setPrefs: (id: number, prefs: { pinned?: boolean; muted?: boolean }) => d<{ pinned: boolean; muted: boolean }>(api.patch(`/connect/conversations/${id}/me`, prefs)),
   messages: (id: number, params: { before?: number; after?: number; around?: number; limit?: number } = {}) =>
     d<MessagesPage>(api.get(`/connect/conversations/${id}/messages`, { params })),
-  send: (id: number, body: { body: string; reply_to_id?: number | null; mentions?: number[]; files?: { key: string; name: string; mime: string; width?: number; height?: number }[]; client_id: string }) =>
-    d<ChatMessage>(api.post(`/connect/conversations/${id}/messages`, body)),
+  send: (
+    id: number,
+    body: {
+      body: string;
+      reply_to_id?: number | null;
+      mentions?: number[];
+      files?: { key: string; name: string; mime: string; width?: number; height?: number }[];
+      refs?: { type: RecordType; id: number }[];
+      client_id: string;
+    },
+  ) => d<ChatMessage>(api.post(`/connect/conversations/${id}/messages`, body)),
   read: (id: number, messageId: number) => d<{ last_read_message_id: number }>(api.post(`/connect/conversations/${id}/read`, { message_id: messageId })),
-  edit: (messageId: number, body: string, mentions?: number[]) => d<ChatMessage>(api.patch(`/connect/messages/${messageId}`, { body, mentions })),
+  edit: (messageId: number, body: string, mentions?: number[], refs?: { type: RecordType; id: number }[]) =>
+    d<ChatMessage>(api.patch(`/connect/messages/${messageId}`, { body, mentions, ...(refs ? { refs } : {}) })),
+  /** The "#" picker: matching quotations, invoices, customers and tasks. */
+  records: (q: string, type?: RecordType) =>
+    d<{ types: RecordType[]; results: RecordCard[] }>(api.get("/connect/records", { params: { q, today: localDay(), ...(type ? { type } : {}) } })),
+  /** Cards for records on messages, as this person may see them. */
+  cards: (keys: string[]) => d<RecordCard[]>(api.get("/connect/cards", { params: { refs: keys.join(","), today: localDay() } })),
+  // ── calls ──
+  callConfig: () => d<CallConfig>(api.get("/connect/calls/config")),
+  startCall: (conversationId: number, kind: "voice" | "video", device: string) =>
+    d<{ message: ChatMessage; ice_servers: IceServer[] }>(api.post(`/connect/conversations/${conversationId}/calls`, { kind, device })),
+  answerCall: (messageId: number, device: string) => d<{ message: ChatMessage; ice_servers: IceServer[] }>(api.post(`/connect/calls/${messageId}/answer`, { device })),
+  declineCall: (messageId: number, busy = false) => d<{ message: ChatMessage }>(api.post(`/connect/calls/${messageId}/decline`, busy ? { reason: "busy" } : {})),
+  endCall: (messageId: number, reason?: "no_answer" | "failed" | "lost" | "hangup") => d<{ message: ChatMessage }>(api.post(`/connect/calls/${messageId}/end`, reason ? { reason } : {})),
+  /** Ends a call while the page is closing (the request outlives the page). */
+  endCallOnExit: (messageId: number, reason: "hangup" | "lost" = "hangup") => {
+    try {
+      fetch(`${(api.defaults.baseURL || "/api").replace(/\/$/, "")}/connect/calls/${messageId}/end`, {
+        method: "POST",
+        keepalive: true,
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason }),
+      }).catch(() => undefined);
+    } catch {
+      // the page is going anyway
+    }
+  },
   remove: (messageId: number) => d<{ id: number; deleted: true }>(api.delete(`/connect/messages/${messageId}`)),
   react: (messageId: number, emoji: string) => d<{ message_id: number; reactions: ChatReaction[] }>(api.post(`/connect/messages/${messageId}/reactions`, { emoji })),
   search: (q: string) => d<SearchResults>(api.get("/connect/search", { params: { q } })),
@@ -400,3 +545,34 @@ export const initials = (name: string) => {
 
 /** A random id for a message being sent, so a retry is never saved twice. */
 export const clientId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+/** Today on this device as YYYY-MM-DD (for "overdue"). */
+export const localDay = () => {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+};
+
+/** One line for the chats list and pop-ups — the same rules as the server's preview. */
+export const messagePreview = (m: Pick<ChatMessage, "body" | "files" | "refs" | "deleted"> & { kind?: string; call?: CallInfo | null }, max = 90, me: number | null = null): string => {
+  if (m.deleted) return "Message deleted";
+  if (m.kind === "CALL" && m.call) return callWords(m.call, me).line;
+  const text = (m.body || "").replace(/\s+/g, " ").trim();
+  if (text) return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  if (m.files?.length) return m.files.length === 1 ? "📎 File" : `📎 ${m.files.length} files`;
+  const refs = m.refs || [];
+  if (refs.length === 1) return `🔗 ${RECORD_NAME[refs[0].type] || "Record"} ${refs[0].label}`;
+  if (refs.length > 1) return `🔗 ${refs.length} records`;
+  return "";
+};
+
+/** ₹1,18,000 (paise only when there are any). */
+export const rupees = (n: number | null | undefined) =>
+  `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(Number(n || 0)) ? 0 : 2, maximumFractionDigits: 2 })}`;
+
+/** "15 Dec", with the year when it isn't this year. */
+export const shortDate = (day: string | null | undefined) => {
+  if (!day) return "";
+  const t = new Date(`${day.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(t.getTime())) return "";
+  return t.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(t.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+};

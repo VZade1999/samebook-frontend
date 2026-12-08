@@ -61,6 +61,7 @@ import {
 } from "../constants";
 import { Avatar, PriorityFlag, ProgressBar, StatusPill, TypeIcon } from "./TaskBits";
 import TaskFormModal from "./TaskFormModal";
+import { ShareToChatButton } from "@/modules/connect/ShareToChat";
 
 dayjs.extend(relativeTime);
 
@@ -364,6 +365,7 @@ const TaskPanel: React.FC<Props> = ({ taskId, onClose, onOpen, onChanged }) => {
                 </Tooltip>
               )}
               <span className="tp-hero-actions">
+                <ShareToChatButton look="icon" className="tp-hbtn" type="task" id={task.id} label={task.key} />
                 <Tooltip title="Copy link"><button className="tp-hbtn" onClick={copyLink}><CopyOutlined /></button></Tooltip>
                 {task.can.delete && (
                   <Popconfirm

@@ -1,0 +1,335 @@
+// Calls: the incoming card, the full call screen and the mini bar. Prefix cc-.
+// Always dark (like a phone call), in both the light and dark themes.
+
+.cc-root {
+  --cc-bg-1: #0b1220;
+  --cc-bg-2: #0f3b3a;
+  --cc-glass: rgba(255, 255, 255, 0.12);
+  --cc-glass-hover: rgba(255, 255, 255, 0.2);
+  --cc-line: rgba(255, 255, 255, 0.14);
+  --cc-text: #f8fafc;
+  --cc-soft: rgba(248, 250, 252, 0.74);
+  --cc-good: #16a34a;
+  --cc-bad: #dc2626;
+  --cc-warn: #f59e0b;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--cc-text);
+}
+.cc-remote-audio { display: none; }
+
+// ── round initials ─────────────────────────────────────────────────────────
+.cc-av {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, #0f766e, #0e7490);
+  &.sm { width: 36px; height: 36px; font-size: 13px; }
+  &.lg { width: 56px; height: 56px; font-size: 19px; }
+  &.xl { width: 128px; height: 128px; font-size: 44px; box-shadow: 0 24px 60px -20px rgba(20, 184, 166, 0.6); }
+  &.ringing::before,
+  &.ringing::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    border: 2px solid rgba(45, 212, 191, 0.55);
+    animation: cc-pulse 1.8s ease-out infinite;
+  }
+  &.ringing::after { animation-delay: 0.9s; }
+}
+.cc-hero.ringing .cc-av::before,
+.cc-hero.ringing .cc-av::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid rgba(45, 212, 191, 0.5);
+  animation: cc-pulse 2s ease-out infinite;
+}
+.cc-hero.ringing .cc-av::after { animation-delay: 1s; }
+@keyframes cc-pulse {
+  0% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+
+// ── the full call screen ───────────────────────────────────────────────────
+.cc-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 0%, var(--cc-bg-2) 0%, var(--cc-bg-1) 62%);
+}
+.cc-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.cc-remote-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+  &.contain { object-fit: contain; }
+}
+.cc-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  b { margin-top: 10px; font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
+}
+.cc-status { font-size: 15px; color: var(--cc-soft); font-variant-numeric: tabular-nums; }
+
+.cc-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 28px;
+  background: linear-gradient(rgba(2, 6, 23, 0.6), rgba(2, 6, 23, 0));
+}
+.cc-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  b { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  span { font-size: 12.5px; color: var(--cc-soft); display: inline-flex; gap: 6px; align-items: center; font-variant-numeric: tabular-nums; }
+}
+// Without video the big name in the middle says it already.
+.cc-screen:not(.has-video) .cc-who { visibility: hidden; }
+.cc-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1c1917;
+  background: var(--cc-warn);
+  &.poor { color: #fff; background: var(--cc-bad); }
+}
+.cc-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  font-size: 17px;
+  color: var(--cc-text);
+  background: var(--cc-glass);
+  cursor: pointer;
+  &:hover { background: var(--cc-glass-hover); }
+  &.on { color: #0f172a; background: #f8fafc; }
+  &.danger { background: var(--cc-bad); &:hover { background: #b91c1c; } }
+  &:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
+}
+.cc-hangup { transform: rotate(135deg); }
+.cc-chip {
+  position: absolute;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(8px);
+}
+.cc-self {
+  position: absolute;
+  right: 20px;
+  bottom: 124px;
+  width: min(240px, 30vw);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  background: #000;
+  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.7);
+  &.mirror { transform: scaleX(-1); }
+}
+.cc-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 18px 10px;
+  border-radius: 22px;
+  border: 1px solid var(--cc-line);
+  background: rgba(2, 6, 23, 0.55);
+  backdrop-filter: blur(14px);
+}
+.cc-ctl {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--cc-text);
+  cursor: pointer;
+  .cc-ctl-icon {
+    position: relative;
+    width: 54px;
+    height: 54px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 21px;
+    background: var(--cc-glass);
+    transition: background 0.12s;
+  }
+  .cc-ctl-label { font-size: 11px; color: var(--cc-soft); white-space: nowrap; }
+  &:hover .cc-ctl-icon { background: var(--cc-glass-hover); }
+  &.on .cc-ctl-icon { color: #0f172a; background: #f8fafc; }
+  &.danger .cc-ctl-icon { background: var(--cc-bad); }
+  &.danger:hover .cc-ctl-icon { background: #b91c1c; }
+  // "Camera off": the camera with a line through it.
+  &.slash .cc-ctl-icon::after {
+    content: "";
+    position: absolute;
+    width: 26px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    transform: rotate(-45deg);
+    box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.55);
+  }
+  &:focus-visible .cc-ctl-icon { outline: 2px solid #5eead4; outline-offset: 2px; }
+}
+
+// ── incoming call card ─────────────────────────────────────────────────────
+.cc-incoming {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1300;
+  width: min(380px, calc(100vw - 24px));
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 14px 14px;
+  padding: 18px;
+  border-radius: 22px;
+  border: 1px solid var(--cc-line);
+  background: radial-gradient(140% 120% at 0% 0%, var(--cc-bg-2) 0%, var(--cc-bg-1) 70%);
+  box-shadow: 0 30px 70px -24px rgba(2, 6, 23, 0.85);
+  animation: cc-in 0.22s ease-out;
+}
+@keyframes cc-in { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+.cc-incoming-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  b { font-size: 17px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  span { font-size: 13px; color: var(--cc-soft); display: inline-flex; gap: 6px; align-items: center; }
+}
+.cc-incoming-actions { grid-column: 1 / -1; display: flex; justify-content: space-around; gap: 10px; }
+.cc-round {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--cc-text);
+  cursor: pointer;
+  .anticon {
+    width: 56px;
+    height: 56px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 22px;
+    color: #fff;
+  }
+  span:last-child { font-size: 11.5px; color: var(--cc-soft); }
+  &.good .anticon { background: var(--cc-good); }
+  &.good.soft .anticon { background: rgba(22, 163, 74, 0.22); color: #86efac; box-shadow: inset 0 0 0 2px rgba(134, 239, 172, 0.6); }
+  &.danger .anticon { background: var(--cc-bad); }
+  &:hover .anticon { filter: brightness(1.08); }
+  &:focus-visible .anticon { outline: 2px solid #5eead4; outline-offset: 2px; }
+}
+.cc-round.danger .anticon.cc-hangup { transform: rotate(135deg); }
+
+// ── mini bar (keep working while you talk) ─────────────────────────────────
+.cc-mini {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 99px;
+  border: 1px solid var(--cc-line);
+  background: linear-gradient(135deg, var(--cc-bg-2), var(--cc-bg-1));
+  box-shadow: 0 20px 50px -20px rgba(2, 6, 23, 0.8);
+  animation: cc-in 0.2s ease-out;
+}
+.cc-mini-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.cc-mini-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 150px;
+  b { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  em { font-style: normal; font-size: 12px; color: var(--cc-soft); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.cc-mini-grow { color: var(--cc-soft); font-size: 13px; }
+
+// ── phones ─────────────────────────────────────────────────────────────────
+@media (max-width: 600px) {
+  .cc-incoming { left: 12px; right: 12px; bottom: 12px; width: auto; }
+  .cc-self { right: 12px; bottom: 132px; width: 112px; aspect-ratio: 3 / 4; }
+  .cc-controls { bottom: 16px; gap: 6px; padding: 10px 10px 8px; max-width: calc(100vw - 16px); }
+  .cc-ctl .cc-ctl-icon { width: 48px; height: 48px; font-size: 19px; }
+  .cc-ctl .cc-ctl-label { font-size: 10px; }
+  .cc-av.xl { width: 104px; height: 104px; font-size: 36px; }
+  .cc-mini { left: 12px; right: 12px; bottom: 12px; border-radius: 18px; }
+  .cc-mini-open { flex: 1; }
+  .cc-mini-text { max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-av.ringing::before, .cc-av.ringing::after, .cc-hero.ringing .cc-av::before, .cc-hero.ringing .cc-av::after { animation: none; opacity: 0.5; }
+  .cc-incoming, .cc-mini { animation: none; }
+}

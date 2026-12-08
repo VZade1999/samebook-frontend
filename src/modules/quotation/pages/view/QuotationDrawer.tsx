@@ -49,6 +49,7 @@ import { discountBreakdown, placeOfSupplyText } from "@/utils/pdf/pdfData";
 import { parseJson } from "@/utils/pdf/pdfFormat";
 import { useNavigate } from "react-router-dom";
 import QuotationPurchases, { useCanOrderFor } from "@/modules/purchases/QuotationPurchases";
+import { ShareToChatButton } from "@/modules/connect/ShareToChat";
 
 export interface DrawerActions {
   canSend: boolean;
@@ -589,6 +590,7 @@ const QuotationDrawer: React.FC<{
                   {a.downloading ? <Spin size="small" /> : <DownloadOutlined />} PDF
                 </button>
               )}
+              <ShareToChatButton type="quotation" id={q.id} label={q.quotation_number} className="qp-btn glass" />
               {a.canEdit && (
                 <button type="button" className="qp-btn glass" onClick={a.onEdit} disabled={fromCache} title={fromCache ? "Refreshing…" : undefined}>
                   <EditOutlined /> Edit

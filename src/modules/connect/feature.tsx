@@ -3,13 +3,13 @@ import { Badge, notification } from "antd";
 import { MessageOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { FeatureManifest } from "@/features/types";
-import { useAccess } from "@/permissions/useAccess";
+import { messagePreview } from "./api";
+import CallOverlay from "./calls/CallOverlay";
 import { myUserId } from "./ChatBits";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
 
 const ChatPage = lazy(() => import("./ChatPage"));
 
-const USE = ["connect.use", "connect.manage"];
 
 /** Sidebar label with the unread count. */
 const ChatLabel: React.FC = () => {
@@ -57,8 +57,8 @@ const chime = () => {
  * messages that aren't on screen (muted chats stay quiet).
  */
 const ChatGlobal: React.FC = () => {
-  const { canAny } = useAccess();
-  const allowed = canAny(USE);
+  // Everyone in a company with Chat connected may chat; this only mounts then.
+  const allowed = true;
   const live = useLive();
   const navigate = useNavigate();
   const location = useLocation();
@@ -84,14 +84,23 @@ const ChatGlobal: React.FC = () => {
     if (e.t !== "msg.new" || !allowed) return;
     const m = e.message;
     const me = chatLive.me;
-    if (!m || m.kind === "SYSTEM" || m.sender?.id === me || chatLive.muted.has(e.conversation_id)) return;
+    // Calls ring on their own (calls/callStore); a missed one shows in the bell.
+    if (!m || m.kind === "SYSTEM" || m.kind === "CALL" || m.sender?.id === me || chatLive.muted.has(e.conversation_id)) return;
     const onScreen = chatLive.viewing === e.conversation_id && !document.hidden;
     if (onScreen) return;
     chime();
     const mentioned = me != null && m.mentions?.includes(me);
     const where = e.conversation?.kind === "GROUP" && e.conversation.title ? ` in ${e.conversation.title}` : "";
     const title = `${m.sender?.name || "Someone"}${mentioned ? " mentioned you" : ""}${where}`;
-    const body = m.body ? m.body.replace(/\s+/g, " ").slice(0, 140) : m.files?.length ? (m.files.length === 1 ? "📎 Sent a file" : `📎 Sent ${m.files.length} files`) : "New message";
+    const body = m.body
+      ? m.body.replace(/\s+/g, " ").slice(0, 140)
+      : m.files?.length
+        ? m.files.length === 1
+          ? "📎 Sent a file"
+          : `📎 Sent ${m.files.length} files`
+        : m.refs?.length
+          ? messagePreview(m, 140)
+          : "New message";
     const link = `/app/chat?c=${e.conversation_id}`;
     if (document.hidden) {
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -125,19 +134,21 @@ const ChatGlobal: React.FC = () => {
     });
   });
 
-  return null;
+  // Calls show over any page: ringing, the call screen, or the mini bar.
+  return <CallOverlay />;
 };
 
 /**
- * Chat & Meetings (the add-on "connect"). Step 1: Chat. Calls and meetings
- * join this feature in later steps.
+ * Chat & Meetings (the add-on "connect"): chat, records in chat, and 1-to-1
+ * voice and video calls. Group calls and meetings join it next.
  */
 const connectFeature: FeatureManifest = {
   key: "connect",
   module: "connect",
   name: "Chat & Meetings",
-  routes: [{ path: "/chat", element: <ChatPage />, anyPermission: USE }],
-  sidebar: [{ key: "/app/chat", label: <ChatLabel />, icon: <MessageOutlined />, anyPermission: USE }],
+  // Everyone in the company (no permission needed); the add-on switch decides.
+  routes: [{ path: "/chat", element: <ChatPage /> }],
+  sidebar: [{ key: "/app/chat", label: <ChatLabel />, icon: <MessageOutlined /> }],
   globals: [ChatGlobal],
 };
 

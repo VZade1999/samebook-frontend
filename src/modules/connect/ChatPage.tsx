@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Modal, message as toast } from "antd";
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Modal, Tooltip, message as toast } from "antd";
 import {
   ArrowLeftOutlined,
   BellOutlined,
   CloseCircleFilled,
   EyeOutlined,
   InfoCircleOutlined,
+  PhoneOutlined,
+  VideoCameraOutlined,
   LockOutlined,
   MessageOutlined,
   PlusOutlined,
@@ -19,24 +21,59 @@ import {
 import { useSearchParams } from "react-router-dom";
 import "@/modules/dashboard/styles/dashboard.scss";
 import { useAccess } from "@/permissions/useAccess";
+import { useModules } from "@/session/useModules";
 import {
   type AdminChat,
   type ChatDetail,
   type ChatMessage,
   type ChatPerson,
   type ChatSummary,
+  type RecordRef,
   type SearchResults,
+  RECORD_NAME,
   apiError,
   chatApi,
   clientId,
   listTime,
+  messagePreview,
+  shortDate,
 } from "./api";
 import { Avatar, PRESENCE_TEXT, companyName, myUserId } from "./ChatBits";
 import ChatComposer, { type Outgoing } from "./ChatComposer";
 import { ChatInfoDrawer, NewChatModal } from "./ChatDialogs";
+import { useRecordTypes } from "./ChatRecords";
+import { callStore, useCall } from "./calls/callStore";
 import ChatThread from "./ChatThread";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
 import "./chat.scss";
+
+// The Tasks form, only loaded when someone makes a task from a message.
+const TaskFormModal = lazy(() => import("@/modules/tasks/components/TaskFormModal"));
+
+/** What "Make a task" fills in from a message. */
+const taskSeed = (m: ChatMessage, conv: ChatDetail, recordTypes: string[]) => {
+  const text = (m.body || "").trim();
+  const first = text.split("\n").find((l) => l.trim())?.trim() || "";
+  const refs = m.refs || [];
+  const title =
+    (first.length > 120 ? `${first.slice(0, 119).trimEnd()}…` : first) ||
+    (m.files.length ? `Follow up: ${m.files[0].name}` : refs[0] ? `Follow up on ${RECORD_NAME[refs[0].type].toLowerCase()} ${refs[0].label}` : "Follow up");
+  const who = m.sender?.name || "Someone";
+  const where = conv.kind === "GROUP" ? `“${conv.title}”` : "a 1-to-1 chat";
+  const when = m.created_at ? shortDate(m.created_at.slice(0, 10)) : "";
+  const description = [
+    `${who} wrote in ${where}${when ? ` on ${when}` : ""}:`,
+    text || null,
+    m.files.length ? `Files (in the chat): ${m.files.map((f) => f.name).join(", ")}` : null,
+    `Open the message: ${window.location.origin}/app/chat?c=${conv.id}&m=${m.id}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  // The first quotation / invoice / customer on the message becomes the task's link.
+  const linkable = refs.find((r) => r.type !== "task" && recordTypes.includes(r.type));
+  const link = linkable ? { type: linkable.type.toUpperCase(), id: linkable.id, label: linkable.label } : null;
+  return { title, description, link, who, where };
+};
 
 const byRecent = (a: ChatSummary, b: ChatSummary) =>
   Number(b.pinned) - Number(a.pinned) || String(b.last_message_at || "").localeCompare(String(a.last_message_at || "")) || b.id - a.id;
@@ -46,8 +83,17 @@ const ChatPage: React.FC = () => {
   const me = useMemo(() => myUserId(), []);
   const company = useMemo(() => companyName(), []);
   const { can } = useAccess();
+  const { hasModule } = useModules();
   const canManage = can("connect.manage");
+  const recordTypes = useRecordTypes();
+  const canMakeTask = hasModule("tasks") && (can("tasks.create") || can("tasks.manage"));
+  const [taskFor, setTaskFor] = useState<ChatMessage | null>(null);
   const live = useLive();
+  const call = useCall();
+  const [callCfg, setCallCfg] = useState(callStore.config);
+  useEffect(() => {
+    callStore.loadConfig().then(setCallCfg);
+  }, []);
   const [params, setParams] = useSearchParams();
   const activeId = Number(params.get("c")) || null;
   const jumpParam = Number(params.get("m")) || null;
@@ -313,7 +359,7 @@ const ChatPage: React.FC = () => {
           kind: m.kind,
           sender_id: m.sender?.id ?? null,
           sender_name: mine ? "You" : m.sender?.name ?? null,
-          preview: m.deleted ? "Message deleted" : (m.body || "").replace(/\s+/g, " ").slice(0, 90) || (m.files.length ? (m.files.length === 1 ? "📎 File" : `📎 ${m.files.length} files`) : ""),
+          preview: messagePreview(m, 90, me),
           created_at: m.created_at,
         },
         last_message_at: m.created_at,
@@ -332,7 +378,7 @@ const ChatPage: React.FC = () => {
       }
       case "msg.edit":
         if (conv?.id === e.conversation_id) upsertMessage(e.message);
-        setChats((cur) => cur && cur.map((c) => (c.id === e.conversation_id && c.last_message?.id === e.message.id ? { ...c, last_message: { ...c.last_message!, preview: (e.message.body || "").replace(/\s+/g, " ").slice(0, 90) } } : c)));
+        setChats((cur) => cur && cur.map((c) => (c.id === e.conversation_id && c.last_message?.id === e.message.id ? { ...c, last_message: { ...c.last_message!, preview: messagePreview(e.message, 90, me) } } : c)));
         break;
       case "msg.delete":
         if (conv?.id === e.conversation_id) setMessages((cur) => cur.map((m) => (m.id === e.message_id ? { ...m, deleted: true, body: null, files: [], reactions: [], mentions: [] } : m)));
@@ -396,11 +442,18 @@ const ChatPage: React.FC = () => {
   }, [live.state, live.pollSeconds, loadChats, refreshOpen]);
 
   // ── sending ──────────────────────────────────────────────────────────────
-  const deliver = async (pending: ChatMessage, o: { body: string; mentions: number[]; files: Outgoing["files"] }) => {
+  const deliver = async (pending: ChatMessage, o: { body: string; mentions: number[]; files: Outgoing["files"]; refs: RecordRef[] }) => {
     if (!conv) return;
     const id = conv.id;
     try {
-      const saved = await chatApi.send(id, { body: o.body, mentions: o.mentions, files: o.files, reply_to_id: pending.reply_to?.id ?? null, client_id: pending.client_id! });
+      const saved = await chatApi.send(id, {
+        body: o.body,
+        mentions: o.mentions,
+        files: o.files,
+        ...(o.refs.length ? { refs: o.refs.map((r) => ({ type: r.type, id: r.id })) } : {}),
+        reply_to_id: pending.reply_to?.id ?? null,
+        client_id: pending.client_id!,
+      });
       setMessages((cur) => {
         const has = cur.some((x) => x.id === saved.id);
         return has ? cur.filter((x) => !(x.pending && x.client_id === pending.client_id)) : cur.map((x) => (x.client_id === pending.client_id && x.id === pending.id ? saved : x));
@@ -412,9 +465,10 @@ const ChatPage: React.FC = () => {
     }
   };
 
-  const outbox = useRef(new Map<string, { body: string; mentions: number[]; files: Outgoing["files"] }>());
+  const outbox = useRef(new Map<string, { body: string; mentions: number[]; files: Outgoing["files"]; refs: RecordRef[] }>());
 
-  const send = (o: Outgoing) => {
+  /** Sends now with a "sending" bubble; replies to `reply` (the message being answered, if any). */
+  const send = (o: Outgoing, reply: ChatMessage | null = replyTo) => {
     if (!conv || !me) return;
     const cid = clientId();
     const pending: ChatMessage = {
@@ -425,8 +479,9 @@ const ChatPage: React.FC = () => {
       body: o.body || (o.files.length ? `📎 Sending ${o.files.length === 1 ? "a file" : `${o.files.length} files`}…` : ""),
       mentions: o.mentions,
       files: [],
+      refs: o.refs,
       reactions: [],
-      reply_to: replyTo ? { id: replyTo.id, sender_name: replyTo.sender?.name, preview: replyTo.body || (replyTo.files.length ? "📎 File" : "") } : null,
+      reply_to: reply ? { id: reply.id, sender_name: reply.sender?.name, preview: messagePreview(reply, 120) } : null,
       client_id: cid,
       edited: false,
       deleted: false,
@@ -434,11 +489,37 @@ const ChatPage: React.FC = () => {
       pending: true,
     };
     o.localFiles.forEach((f) => f.preview && window.setTimeout(() => URL.revokeObjectURL(f.preview!), 60_000));
-    outbox.current.set(cid, { body: o.body, mentions: o.mentions, files: o.files });
+    outbox.current.set(cid, { body: o.body, mentions: o.mentions, files: o.files, refs: o.refs });
     setMessages((cur) => [...cur, pending]);
-    setReplyTo(null);
+    if (reply === replyTo) setReplyTo(null);
     atBottom.current = true;
     deliver(pending, o);
+  };
+
+  // ── calls (1-to-1) ───────────────────────────────────────────────────────
+  const canCall = !!conv && conv.kind === "DIRECT" && !conv.as_admin && conv.can.send && !!conv.other;
+  /** Why calling isn't possible right now (shown on the buttons), or null. */
+  const callBlocked: string | null = !callCfg
+    ? "Checking calls…"
+    : !callCfg.available
+      ? callCfg.reason || "Calls aren't switched on for this server yet"
+      : live.state !== "live"
+        ? "Calls need the live connection — wait for the green Live badge"
+        : call.phase !== "idle"
+          ? "You're already in a call"
+          : null;
+  const startCall = (kind: "voice" | "video") => {
+    if (!conv?.other) return;
+    callStore.start(conv.id, { id: conv.other.id, name: conv.other.name }, kind).catch((e) => toast.error(e?.message || "Couldn't start the call"));
+  };
+
+  // ── make a task from a message ───────────────────────────────────────────
+  const taskSeedNow = taskFor && conv ? taskSeed(taskFor, conv, recordTypes) : null;
+
+  /** The new task's card goes in the chat as a reply to the message it came from. */
+  const postTask = (m: ChatMessage, task: any) => {
+    if (!conv || conv.as_admin || !conv.can.send || conv.id !== m.conversation_id || !task?.id) return;
+    send({ body: "", mentions: [], files: [], localFiles: [], refs: [{ type: "task", id: Number(task.id), label: String(task.key || `Task ${task.id}`) }] }, m);
   };
 
   const retry = (m: ChatMessage) => {
@@ -448,11 +529,12 @@ const ChatPage: React.FC = () => {
     deliver({ ...m, pending: true, failed: undefined }, o);
   };
 
-  const saveEdit = async (m: ChatMessage, body: string, mentions: number[]) => {
+  const saveEdit = async (m: ChatMessage, body: string, mentions: number[], refs?: RecordRef[]) => {
     setEditing(null);
-    if (!body || body === m.body) return;
+    if (body === (m.body || "") && !refs) return;
+    if (!body && !m.files.length && !(refs ?? m.refs ?? []).length) return;
     try {
-      upsertMessage(await chatApi.edit(m.id, body, mentions));
+      upsertMessage(await chatApi.edit(m.id, body, mentions, refs?.map((r) => ({ type: r.type, id: r.id }))));
     } catch (e) {
       toast.error(apiError(e, "Couldn't save the change"));
     }
@@ -582,7 +664,7 @@ const ChatPage: React.FC = () => {
               Chat
               {stateChip}
             </div>
-            <div className="db-hero-sub">Talk with your team live — one-to-one or in groups, with files, replies and reactions.</div>
+            <div className="db-hero-sub">Talk with your team live — one-to-one or in groups, with files, replies and reactions. Call anyone with the phone or video button.</div>
           </div>
           <div className="db-hero-right">
             <div className="db-hero-stats cx-hero-stats">
@@ -849,6 +931,20 @@ const ChatPage: React.FC = () => {
                     <EyeOutlined /> Reading as Admin
                   </span>
                 )}
+                {canCall && (
+                  <>
+                    <Tooltip title={callBlocked || "Voice call"}>
+                      <button type="button" className="cx-icon-btn cx-call-btn" onClick={() => startCall("voice")} disabled={!!callBlocked} aria-label={`Voice call ${conv.title}`}>
+                        <PhoneOutlined />
+                      </button>
+                    </Tooltip>
+                    <Tooltip title={callBlocked || "Video call"}>
+                      <button type="button" className="cx-icon-btn cx-call-btn" onClick={() => startCall("video")} disabled={!!callBlocked} aria-label={`Video call ${conv.title}`}>
+                        <VideoCameraOutlined />
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
                 <button type="button" className="cx-icon-btn" onClick={() => setInfoOpen(true)} aria-label="Chat info">
                   <InfoCircleOutlined />
                 </button>
@@ -875,6 +971,8 @@ const ChatPage: React.FC = () => {
                   if (b) markRead();
                 }}
                 typingNames={typingNames}
+                onMakeTask={canMakeTask ? setTaskFor : undefined}
+                onCallBack={canCall && !callBlocked ? startCall : undefined}
               />
 
               {hasNewer && (
@@ -902,6 +1000,7 @@ const ChatPage: React.FC = () => {
                   incoming={dropped}
                   onIncomingTaken={() => setDropped(null)}
                   focusKey={focusKey}
+                  recordTypes={recordTypes}
                 />
               )}
               {dragging && <div className="cx-drop">Drop files to send them in this chat</div>}
@@ -941,6 +1040,26 @@ const ChatPage: React.FC = () => {
           openDirectWith(userId);
         }}
       />
+      {taskFor && taskSeedNow && (
+        <Suspense fallback={null}>
+          <TaskFormModal
+            open
+            onClose={() => setTaskFor(null)}
+            defaultTitle={taskSeedNow.title}
+            defaultDescription={taskSeedNow.description}
+            defaultLink={taskSeedNow.link}
+            source={
+              <>
+                <MessageOutlined />
+                <span>
+                  From {taskSeedNow.who}’s message in {taskSeedNow.where}
+                </span>
+              </>
+            }
+            onCreated={(task: any) => postTask(taskFor, task)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

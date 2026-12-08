@@ -23,6 +23,7 @@ import { useNavigate } from "react-router-dom";
 import { inr } from "@/modules/dashboard/utils/format";
 import { initialsOf } from "@/permissions/standing";
 import { ledgerPath, useShowsLedger } from "@/modules/accounts/useShowsLedger";
+import { ShareToChatButton } from "@/modules/connect/ShareToChat";
 import { type Activity, type DirCustomer, apiError, getActivity, getCustomer, shortDate, sinceText, telOf, waOf } from "./customersApi";
 
 type Tone = "good" | "warn" | "bad" | "muted" | "accent";
@@ -147,6 +148,7 @@ const CustomerProfile: React.FC<{
               <BookOutlined /> Ledger
             </button>
           )}
+          <ShareToChatButton type="customer" id={c.id} label={c.name} className="cu-qa" />
           {can.quote && (
             <button type="button" className="cu-qa primary" onClick={() => go(`/app/quotation?new=1&customer=${c.id}&returnTo=/app/customers`)}>
               <PlusOutlined /> New quotation

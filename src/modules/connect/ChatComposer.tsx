@@ -1,8 +1,25 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Popover, message as toast } from "antd";
-import { CloseOutlined, EditOutlined, LoadingOutlined, PaperClipOutlined, RollbackOutlined, SendOutlined, SmileOutlined, WarningOutlined } from "@ant-design/icons";
-import { type Attachment, type ChatDetail, type ChatMessage, MAX_FILES, MAX_FILE_MB, apiError, sizeText, uploadChatFile } from "./api";
+import { CloseOutlined, EditOutlined, LoadingOutlined, NumberOutlined, PaperClipOutlined, RollbackOutlined, SendOutlined, SmileOutlined, WarningOutlined } from "@ant-design/icons";
+import {
+  type Attachment,
+  type ChatDetail,
+  type ChatMessage,
+  type RecordCard,
+  type RecordRef,
+  type RecordType,
+  MAX_FILES,
+  MAX_FILE_MB,
+  MAX_REFS,
+  apiError,
+  chatApi,
+  messagePreview,
+  refKey,
+  sizeText,
+  uploadChatFile,
+} from "./api";
 import { Avatar, EMOJI, fileIcon } from "./ChatBits";
+import { RecordPickList } from "./ChatRecords";
 import { chatLive } from "./live";
 
 export interface Outgoing {
@@ -10,10 +27,15 @@ export interface Outgoing {
   mentions: number[];
   files: { key: string; name: string; mime: string; width?: number; height?: number }[];
   localFiles: Attachment[];
+  refs: RecordRef[];
 }
 
-/** Unsent text per chat, kept while you switch between chats. */
+/** Unsent text per chat (and the records linked in it), kept while you switch between chats. */
 const drafts = new Map<number, string>();
+const draftRefs = new Map<number, Map<string, RecordRef>>();
+
+/** Records written inline as "#QT/0381" that are still in the text. */
+const inlineRefs = (body: string, refs: Iterable<RecordRef>) => [...refs].filter((r) => body.includes(`#${r.label}`));
 
 const kindOfMime = (mime: string, name: string) => {
   if (/^image\//.test(mime)) return "image";
@@ -36,16 +58,26 @@ const ChatComposer: React.FC<{
   onCancelReply: () => void;
   onCancelEdit: () => void;
   onSend: (o: Outgoing) => void;
-  onSaveEdit: (m: ChatMessage, body: string, mentions: number[]) => void;
+  /** refs is only sent when the linked records changed. */
+  onSaveEdit: (m: ChatMessage, body: string, mentions: number[], refs?: RecordRef[]) => void;
   /** Files dropped on the chat or pasted elsewhere. */
   incoming: File[] | null;
   onIncomingTaken: () => void;
   focusKey: number;
-}> = ({ conv, me, replyTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, incoming, onIncomingTaken, focusKey }) => {
+  /** Kinds of record this person may link with "#" (none = no picker). */
+  recordTypes: RecordType[];
+}> = ({ conv, me, replyTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, incoming, onIncomingTaken, focusKey, recordTypes }) => {
   const [text, setText] = useState(() => drafts.get(conv.id) || "");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [picked, setPicked] = useState<Map<number, string>>(new Map());
   const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(null);
+  const [refs, setRefs] = useState<Map<string, RecordRef>>(() => new Map(draftRefs.get(conv.id) || []));
+  const [rec, setRec] = useState<{ query: string; start: number; index: number } | null>(null);
+  const [recHits, setRecHits] = useState<RecordCard[]>([]);
+  const [recLoading, setRecLoading] = useState(false);
+  const recCache = useRef(new Map<string, RecordCard[]>());
+  /** Where a "#" was dismissed with Esc, so it doesn't pop up again while typing on. */
+  const recDismissed = useRef<number | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -60,6 +92,10 @@ const ChatComposer: React.FC<{
     setFiles([]);
     setPicked(new Map());
     setMention(null);
+    setRefs(new Map(draftRefs.get(conv.id) || []));
+    setRec(null);
+    recCache.current.clear();
+    recDismissed.current = null;
     return () => {
       aborts.current.forEach((c) => c.abort());
       aborts.current.clear();
@@ -76,6 +112,7 @@ const ChatComposer: React.FC<{
       if (m) known.set(id, m.name);
     }
     setPicked(known);
+    setRefs(new Map((editing.refs || []).map((r) => [refKey(r), r])));
     window.setTimeout(() => {
       const el = area.current;
       if (el) {
@@ -186,19 +223,110 @@ const ChatComposer: React.FC<{
     }, 0);
   };
 
+  // ── #records ─────────────────────────────────────────────────────────────
+  const findRecord = (value: string, caret: number, linked: Map<string, RecordRef> = refs) => {
+    if (!recordTypes.length) return null;
+    const before = value.slice(0, caret);
+    const hash = before.lastIndexOf("#");
+    if (hash < 0 || (hash > 0 && !/\s|[([{]/.test(before[hash - 1]))) return null;
+    if (recDismissed.current === hash) return null;
+    const query = before.slice(hash + 1);
+    if (query.length > 40 || /\n/.test(query) || /\s{2}/.test(query) || query.split(/\s+/).length > 4) return null;
+    // Already linked ("#QT/0381 and then more text"): no picker.
+    for (const r of linked.values()) if (query === r.label || query.startsWith(`${r.label} `)) return null;
+    return { query, start: hash, index: 0 };
+  };
+
+  // Search as you type (a short pause first); the newest records show for a bare "#".
+  const recQuery = rec ? rec.query.trim() : null;
+  useEffect(() => {
+    if (recQuery === null) return;
+    const hit = recCache.current.get(recQuery);
+    if (hit) {
+      setRecHits(hit);
+      setRecLoading(false);
+      return;
+    }
+    setRecLoading(true);
+    let alive = true;
+    const t = window.setTimeout(() => {
+      chatApi
+        .records(recQuery)
+        .then((r) => {
+          recCache.current.set(recQuery, r.results);
+          if (alive) setRecHits(r.results);
+        })
+        .catch(() => alive && setRecHits([]))
+        .finally(() => alive && setRecLoading(false));
+    }, recQuery ? 250 : 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [recQuery]);
+
+  const pickRecord = (c: RecordCard) => {
+    if (!rec) return;
+    const key = refKey(c);
+    if (!refs.has(key) && inlineRefs(text, refs.values()).length >= MAX_REFS) {
+      toast.info(`Link at most ${MAX_REFS} records in one message.`);
+      return;
+    }
+    const label = c.label || `${c.type} ${c.id}`;
+    const el = area.current;
+    const caret = el?.selectionStart ?? text.length;
+    const next = `${text.slice(0, rec.start)}#${label} ${text.slice(caret)}`;
+    const linked = new Map(refs).set(key, { type: c.type, id: c.id, label });
+    setText(next);
+    setRefs(linked);
+    if (!editing) {
+      drafts.set(conv.id, next);
+      draftRefs.set(conv.id, linked);
+    }
+    setRec(null);
+    const pos = rec.start + label.length + 2;
+    window.setTimeout(() => {
+      el?.focus();
+      el?.setSelectionRange(pos, pos);
+    }, 0);
+  };
+
+  /** The "#" button: starts a link where the cursor is. */
+  const startRecord = () => {
+    const el = area.current;
+    const s = el?.selectionStart ?? text.length;
+    const e = el?.selectionEnd ?? s;
+    const pre = text.slice(0, s);
+    const ins = pre && !/\s$/.test(pre) ? " #" : "#";
+    const next = pre + ins + text.slice(e);
+    setText(next);
+    if (!editing) drafts.set(conv.id, next);
+    recDismissed.current = null;
+    setMention(null);
+    setRec({ query: "", start: s + ins.length - 1, index: 0 });
+    window.setTimeout(() => {
+      el?.focus();
+      el?.setSelectionRange(s + ins.length, s + ins.length);
+    }, 0);
+  };
+
   const onChange = (value: string) => {
     setText(value);
     if (!editing) drafts.set(conv.id, value);
     const caret = area.current?.selectionStart ?? value.length;
     const found = others.length ? findMention(value, caret) : null;
     setMention(found);
+    setRec(findRecord(value, caret));
+    if (recDismissed.current !== null && value[recDismissed.current] !== "#") recDismissed.current = null;
     if (value.trim() && !editing) chatLive.typingIn(conv.id, memberIds);
   };
 
   // ── send ─────────────────────────────────────────────────────────────────
   const uploading = files.some((f) => !f.key && !f.error);
   const failedFiles = files.some((f) => f.error);
-  const canSend = !uploading && !failedFiles && (!!text.trim() || (!editing && files.length > 0));
+  /** Cards on the message being edited that weren't written in its text (e.g. "Make a task"): they stay. */
+  const keptRefs = useMemo(() => (editing ? (editing.refs || []).filter((r) => !(editing.body || "").includes(`#${r.label}`)) : []), [editing]);
+  const canSend = !uploading && !failedFiles && (!!text.trim() || (!editing && files.length > 0) || (!!editing && keptRefs.length > 0));
 
   const send = () => {
     if (!canSend) {
@@ -208,25 +336,54 @@ const ChatComposer: React.FC<{
     }
     const body = text.trim();
     const mentions = [...picked.entries()].filter(([, name]) => body.includes(`@${name}`)).map(([id]) => id);
+    const linked = inlineRefs(body, refs.values());
     if (editing) {
-      onSaveEdit(editing, body, mentions);
+      const all = [...new Map([...keptRefs, ...linked].map((r) => [refKey(r), r])).values()];
+      const changed = all.map(refKey).sort().join(",") !== (editing.refs || []).map(refKey).sort().join(",");
+      onSaveEdit(editing, body, mentions, changed ? all : undefined);
     } else {
       onSend({
         body,
         mentions,
         files: files.filter((f) => f.key).map((f) => ({ key: f.key!, name: f.name, mime: f.mime, width: f.width, height: f.height })),
         localFiles: files,
+        refs: linked.slice(0, MAX_REFS),
       });
       drafts.delete(conv.id);
+      draftRefs.delete(conv.id);
       chatLive.typingIn(conv.id, memberIds, false);
     }
     setText("");
     setFiles([]);
     setPicked(new Map());
     setMention(null);
+    setRefs(new Map());
+    setRec(null);
+    recDismissed.current = null;
   };
 
+  const recOpen = !!rec && !(mention && matches.length) && (recHits.length > 0 || recLoading || rec.query.length > 0);
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (recOpen && rec) {
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && recHits.length) {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        setRec({ ...rec, index: (rec.index + d + recHits.length) % recHits.length });
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && recHits.length && !e.shiftKey) {
+        e.preventDefault();
+        pickRecord(recHits[Math.min(rec.index, recHits.length - 1)]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        recDismissed.current = rec.start;
+        setRec(null);
+        return;
+      }
+    }
     if (mention && matches.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -249,6 +406,7 @@ const ChatComposer: React.FC<{
       if (editing) {
         onCancelEdit();
         setText(drafts.get(conv.id) || "");
+        setRefs(new Map(draftRefs.get(conv.id) || []));
       } else if (replyTo) onCancelReply();
       return;
     }
@@ -280,6 +438,11 @@ const ChatComposer: React.FC<{
     }, 0);
   };
 
+  const hints = [conv.kind === "GROUP" ? "@ to mention" : null, recordTypes.length ? "# to link a record" : null].filter(Boolean);
+  // Phones get the short version: a long hint wraps and makes the box tall.
+  const narrow = typeof window !== "undefined" && window.innerWidth <= 760;
+  const placeholderHint = hints.length && !narrow ? ` — type ${hints.join(", ")}` : "";
+
   return (
     <div className="cx-composer">
       {(replyTo || editing) && (
@@ -287,7 +450,7 @@ const ChatComposer: React.FC<{
           {editing ? <EditOutlined /> : <RollbackOutlined />}
           <div>
             <b>{editing ? "Editing your message" : `Replying to ${replyTo?.sender?.id === me ? "yourself" : replyTo?.sender?.name || "message"}`}</b>
-            <span>{editing ? "Press Enter to save, Esc to cancel" : replyTo?.body || (replyTo?.files.length ? "📎 File" : "")}</span>
+            <span>{editing ? "Press Enter to save, Esc to cancel" : replyTo ? messagePreview(replyTo, 140) : ""}</span>
           </div>
           <button
             type="button"
@@ -297,6 +460,7 @@ const ChatComposer: React.FC<{
               if (editing) {
                 onCancelEdit();
                 setText(drafts.get(conv.id) || "");
+                setRefs(new Map(draftRefs.get(conv.id) || []));
               } else onCancelReply();
             }}
           >
@@ -337,9 +501,25 @@ const ChatComposer: React.FC<{
             ))}
           </ul>
         )}
+        {recOpen && rec && (
+          <RecordPickList
+            query={rec.query.trim()}
+            hits={recHits}
+            loading={recLoading}
+            index={Math.min(rec.index, Math.max(0, recHits.length - 1))}
+            onPick={pickRecord}
+            onHover={(i) => setRec((r) => (r ? { ...r, index: i } : r))}
+            types={recordTypes}
+          />
+        )}
         <button type="button" className="cx-icon-btn" onClick={() => picker.current?.click()} aria-label="Attach files" title={`Attach files (up to ${MAX_FILE_MB} MB each)`} disabled={!!editing}>
           <PaperClipOutlined />
         </button>
+        {recordTypes.length > 0 && (
+          <button type="button" className="cx-icon-btn cx-hash-btn" onClick={startRecord} aria-label="Link a quotation, invoice, customer or task" title="Link a quotation, invoice, customer or task (or type #)">
+            <NumberOutlined />
+          </button>
+        )}
         <input
           ref={picker}
           type="file"
@@ -355,7 +535,7 @@ const ChatComposer: React.FC<{
           value={text}
           rows={1}
           maxLength={4000}
-          placeholder={conv.kind === "GROUP" ? `Message ${conv.title} — type @ to mention someone` : `Message ${conv.title}`}
+          placeholder={`Message ${conv.title}${placeholderHint}`}
           aria-label="Message"
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
@@ -363,6 +543,7 @@ const ChatComposer: React.FC<{
           onClick={(e) => {
             const el = e.currentTarget;
             setMention(others.length ? findMention(el.value, el.selectionStart) : null);
+            setRec(findRecord(el.value, el.selectionStart));
           }}
         />
         <Popover

@@ -47,6 +47,8 @@ const AREAS: { section: string; keys: { key: string; label: string }[] }[] = [
   },
 ];
 const prefixOf = (name: string) => name.split(".")[0];
+/** Permissions that no longer change anything (Chat is for everyone), hidden from the list. */
+const HIDDEN = new Set(["connect.use"]);
 
 /** Tick what a role may do, area by area. The Admin role always has everything. */
 const RolePermissionsDrawer: React.FC<{
@@ -78,6 +80,7 @@ const RolePermissionsDrawer: React.FC<{
     const term = q.trim().toLowerCase();
     const byPrefix = new Map<string, CataloguePermission[]>();
     data.catalogue.forEach((p) => {
+      if (HIDDEN.has(p.name)) return;
       if (term && !`${p.name} ${p.description || ""} ${p.module}`.toLowerCase().includes(term)) return;
       const k = prefixOf(p.name);
       byPrefix.set(k, [...(byPrefix.get(k) || []), p]);

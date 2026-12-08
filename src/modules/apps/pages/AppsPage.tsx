@@ -53,6 +53,8 @@ interface ModuleLook {
   features: string[];
   /** Shown in the connect dialog under "Who should get access now?". */
   accessHint?: string;
+  /** Everyone in the company gets it: no roles to pick when connecting. */
+  everyone?: boolean;
   /** Shown at the bottom of the connect dialog. */
   afterConnect?: string;
 }
@@ -161,12 +163,15 @@ const LOOK: Record<string, ModuleLook> = {
     openPath: "/app/chat",
     features: [
       "1-to-1 chats and groups, live",
+      "Voice and video calls with screen sharing",
       "Files and photos up to 25 MB",
       "Who's online, typing and read ticks",
       "@mentions, replies, reactions and search",
+      "Share quotations, invoices, customers and tasks; turn a message into a task",
     ],
+    everyone: true,
     accessHint:
-      "Ticked roles can chat with colleagues and make groups. Admins can read every chat — staff are told so on the Chat page. Chats never leave your company.",
+      "Everyone in your company gets Chat as soon as it's connected — nothing to pick. Admins can read every chat (staff are told so on the Chat page). Chats never leave your company.",
     afterConnect: "Open Chat and say hello to your team.",
   },
 };
@@ -408,7 +413,7 @@ const AppsPage: React.FC = () => {
               {(LOOK[connecting.key] || FALLBACK_LOOK).accessHint ||
                 "Roles that already have this add-on's permissions get access automatically. Tick any other roles that should be able to use it."}
             </p>
-            {roles === null && can("roles.view") ? (
+            {(LOOK[connecting.key] || FALLBACK_LOOK).everyone ? null : roles === null && can("roles.view") ? (
               <Spin size="small" />
             ) : grantable.length ? (
               <Checkbox.Group

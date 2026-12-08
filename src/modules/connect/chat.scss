@@ -564,6 +564,12 @@
 @media (hover: none) {
   .cx-msg:hover .cx-actions { opacity: 0; pointer-events: none; }
   .cx-msg.acting .cx-actions { opacity: 1; pointer-events: auto; }
+  // On touch screens the buttons float above the tapped bubble instead of
+  // keeping an empty strip beside every message (more room for text and cards).
+  .cx-bubble-row { position: relative; }
+  .cx-actions { position: absolute; z-index: 3; bottom: calc(100% + 4px); }
+  .cx-msg.mine .cx-actions { right: 0; }
+  .cx-msg:not(.mine) .cx-actions { left: 0; }
 }
 .cx-react-pop {
   display: flex;
@@ -890,8 +896,25 @@
     outline: none;
     &:focus { border-color: var(--cx-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 15%, transparent); }
   }
+  > textarea {
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 13.5px;
+    resize: vertical;
+    min-height: 58px;
+    outline: none;
+    &:focus { border-color: var(--cx-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 15%, transparent); }
+  }
 }
 .cx-pick { display: flex; flex-direction: column; gap: 8px; }
+// "Share in chat": the card as people will see it (not clickable here), then the note and the chats.
+.cx-share-preview { margin-bottom: 12px; .cx-rcs { margin: 0; } .cx-rc { width: 100%; pointer-events: none; } .cx-rc-go { display: none; } }
+.cx-share .cx-field + .cx-field { margin-top: 12px; }
+.cx-share .cx-pick-list { max-height: min(260px, 36vh); }
 .cx-pick-list {
   list-style: none;
   margin: 0;
@@ -963,8 +986,232 @@
   li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--border); &:last-child { border-bottom: 0; } }
 }
 
+// ── Calls in the history ───────────────────────────────────────────────────
+.cx-callcard {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: min(240px, 70vw);
+  max-width: 100%;
+  padding: 9px 10px 9px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+.cx-msg.mine .cx-callcard { background: var(--cx-soft); border-color: color-mix(in srgb, var(--cx-accent) 28%, var(--border)); }
+.cx-callcard-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 16px;
+  color: #fff;
+  background: var(--cx-accent);
+}
+.cx-callcard.missed .cx-callcard-icon { background: var(--cx-bad); }
+.cx-callcard.live .cx-callcard-icon { background: #16a34a; animation: cx-callpulse 1.6s ease-out infinite; }
+@keyframes cx-callpulse { 0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.5); } 100% { box-shadow: 0 0 0 10px rgba(22, 163, 74, 0); } }
+.cx-callcard-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  b { font-size: 13.5px; font-weight: 700; }
+  em { font-style: normal; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+}
+.cx-callcard.missed .cx-callcard-text b { color: var(--cx-bad); }
+.cx-callback {
+  margin-left: auto;
+  padding: 5px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cx-link);
+  white-space: nowrap;
+  cursor: pointer;
+  &:hover { border-color: var(--cx-accent); }
+  &:focus-visible { outline: 2px solid var(--cx-accent); outline-offset: 2px; }
+}
+.cx-call-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+// ── Quotations, invoices, customers and tasks in messages ────────────────
+.cx-rec-tag { font-weight: 700; color: var(--cx-link); }
+.cx-msg.mine .cx-rec-tag { color: #fff; text-decoration: underline dotted; text-underline-offset: 3px; }
+.cx-rcs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
+.cx-bubble.cards-only { padding: 4px 4px 6px; .cx-rcs { margin-top: 0; } .cx-meta { margin-right: 6px; } }
+.cx-rc {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  // As wide as a card should be, but never wider than the bubble it's in (phones).
+  width: 340px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px 10px 9px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  text-decoration: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+  &:hover { color: var(--foreground); border-color: color-mix(in srgb, var(--cx-accent) 45%, var(--border)); box-shadow: 0 8px 20px -14px rgba(15, 23, 42, 0.45); }
+  &:focus-visible { outline: 2px solid var(--cx-accent); outline-offset: 2px; }
+  &.off { background: color-mix(in srgb, var(--muted) 55%, var(--card)); }
+}
+// In your own (teal) bubbles the card stays a plain card, like a link preview.
+.cx-msg.mine .cx-rc { border-color: transparent; }
+.cx-rc-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  color: #fff;
+  background: #475569;
+  &.sm { width: 28px; height: 28px; font-size: 14px; border-radius: 8px; }
+}
+// White on each of these is at least 5:1.
+.cx-rc.t-quotation .cx-rc-icon, .cx-rc-icon.t-quotation { background: #4f46e5; }
+.cx-rc.t-invoice .cx-rc-icon, .cx-rc-icon.t-invoice { background: #047857; }
+.cx-rc.t-customer .cx-rc-icon, .cx-rc-icon.t-customer { background: #b45309; }
+.cx-rc.t-task .cx-rc-icon, .cx-rc-icon.t-task { background: #7c3aed; }
+.cx-rc.off .cx-rc-icon { background: #64748b; }
+.cx-rc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cx-rc-kind {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap; // "Quotation" never breaks; the number shortens with … instead
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  b { min-width: 0; font-size: 12px; font-weight: 800; letter-spacing: 0; text-transform: none; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cx-rc-pill { flex: 0 0 auto; }
+}
+.cx-rc-title { font-size: 13.5px; font-weight: 700; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-rc-sub { font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-rc-facts {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  b { color: var(--foreground); font-weight: 700; }
+  .late { color: var(--cx-bad); font-weight: 600; }
+}
+.cx-rc-facts-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-left: -13px;
+  > span { position: relative; max-width: 100%; padding-left: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  > span::before { content: "·"; position: absolute; left: 4px; opacity: 0.6; }
+}
+// Narrow screens: the coloured icon already says what kind it is.
+@media (max-width: 760px) {
+  .cx-rc { gap: 8px; padding: 8px 9px 8px 8px; }
+  .cx-rc-type, .cx-rc-go { display: none; }
+  .cx-rc-icon:not(.sm) { width: 30px; height: 30px; font-size: 15px; border-radius: 9px; }
+}
+.cx-rc-go { flex: 0 0 auto; font-size: 11px; color: var(--muted-foreground); }
+.cx-rc-pill {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+  &.blue { color: #1d4ed8; background: color-mix(in srgb, #2563eb 13%, transparent); }
+  &.green { color: #15803d; background: color-mix(in srgb, #16a34a 14%, transparent); }
+  &.teal { color: #0f766e; background: color-mix(in srgb, #0d9488 14%, transparent); }
+  &.red { color: #b91c1c; background: color-mix(in srgb, #dc2626 13%, transparent); }
+  &.amber { color: #b45309; background: color-mix(in srgb, #d97706 15%, transparent); }
+  &.violet { color: #6d28d9; background: color-mix(in srgb, #7c3aed 13%, transparent); }
+}
+.dark .cx-rc-pill {
+  &.blue { color: #93c5fd; } &.green { color: #86efac; } &.teal { color: #5eead4; }
+  &.red { color: #fca5a5; } &.amber { color: #fcd34d; } &.violet { color: #c4b5fd; }
+}
+.cx-rc-skel {
+  display: inline-block;
+  width: 140px;
+  max-width: 100%;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--muted-foreground) 12%, transparent), color-mix(in srgb, var(--muted-foreground) 26%, transparent), color-mix(in srgb, var(--muted-foreground) 12%, transparent));
+  background-size: 200% 100%;
+  animation: cx-skel 1.2s linear infinite;
+  &.sm { width: 36px; height: 8px; margin: 0 0 0 8px; }
+}
+@keyframes cx-skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+// The "#" picker above the message box.
+.cx-rec-pop {
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  width: min(440px, calc(100% - 16px));
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 18px 40px -18px rgba(15, 23, 42, 0.5);
+  ul { margin: 0; padding: 2px 4px 4px; list-style: none; max-height: min(300px, 40vh); overflow-y: auto; }
+  button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    font: inherit;
+    text-align: left;
+    color: var(--foreground);
+    cursor: pointer;
+    &.on, &:hover { background: var(--cx-soft); }
+  }
+}
+.cx-rec-head { display: flex; align-items: center; padding: 8px 12px 4px; font-size: 11.5px; color: var(--muted-foreground); b { color: var(--foreground); font-weight: 700; } }
+.cx-rec-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  b { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  em { font-style: normal; font-size: 11.5px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.cx-rec-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; em { font-style: normal; font-size: 11.5px; font-weight: 600; color: var(--foreground); } .cx-rc-pill { margin-left: 0; } }
+.cx-rec-empty { padding: 6px 12px 12px; font-size: 12.5px; color: var(--muted-foreground); }
+.cx-rec-foot {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  kbd { font: inherit; font-size: 10.5px; padding: 0 4px; margin-right: 2px; border: 1px solid var(--border); border-radius: 4px; background: var(--muted); }
+}
+@media (hover: none) { .cx-rec-foot { display: none; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .cx-msg, .cx-dots i, .cx-msg.flash .cx-bubble { animation: none; }
+  .cx-msg, .cx-dots i, .cx-msg.flash .cx-bubble, .cx-rc-skel, .cx-callcard.live .cx-callcard-icon { animation: none; }
 }
 
 // ── Tablet and phone: one pane at a time ───────────────────────────────────

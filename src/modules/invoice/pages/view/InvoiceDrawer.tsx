@@ -51,6 +51,7 @@ import { RollbackOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { useAccess } from "@/permissions/useAccess";
 import { useModules } from "@/session/useModules";
+import { ShareToChatButton } from "@/modules/connect/ShareToChat";
 
 export interface DrawerActions {
   canPay: boolean;
@@ -585,6 +586,7 @@ const InvoiceDrawer: React.FC<{
                   </button>
                 </Dropdown>
               )}
+              {inv?.id && <ShareToChatButton type="invoice" id={inv.id} label={inv.invoice_number} className="qp-btn glass" />}
               {state !== "paid" && state !== "cancelled" && (
                 <button type="button" className="qp-btn glass" onClick={a.onCopyReminder} disabled={fromCache} title="Copy a polite payment reminder to paste into WhatsApp or email">
                   <MessageOutlined /> Copy reminder

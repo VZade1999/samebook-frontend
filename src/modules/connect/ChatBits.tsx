@@ -14,7 +14,7 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 import { StorageService } from "@/storage";
-import { type ChatFile, type Presence, chatFileUrl, downloadChatFile, initials, openChatFile, sizeText } from "./api";
+import { type ChatFile, type Presence, type RecordRef, chatFileUrl, downloadChatFile, initials, openChatFile, sizeText } from "./api";
 
 /** The signed-in person's id (from the session). */
 export const myUserId = (): number | null => {
@@ -140,13 +140,23 @@ export const MessageFiles: React.FC<{ files: ChatFile[] }> = ({ files }) => {
   );
 };
 
-/** Message text with @mentions highlighted and web links clickable. Never renders HTML. */
-export const RichText: React.FC<{ text: string; mentions: { id: number; name: string }[]; me: number | null }> = ({ text, mentions, me }) => {
+/**
+ * Message text with @mentions and #records highlighted and web links
+ * clickable. Never renders HTML. (The record's card below opens it.)
+ */
+export const RichText: React.FC<{ text: string; mentions: { id: number; name: string }[]; me: number | null; records?: RecordRef[] }> = ({ text, mentions, me, records }) => {
   const names = mentions.filter((m) => m.name).sort((a, b) => b.name.length - a.name.length);
+  const labels = (records || []).map((r) => r.label).filter(Boolean).sort((a, b) => b.length - a.length);
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const parts: React.ReactNode[] = [];
   const pattern = new RegExp(
-    [names.length ? `@(?:${names.map((m) => escape(m.name)).join("|")})` : null, "https?:\\/\\/[^\\s<]+[^\\s<.,:;\"')\\]!?]"].filter(Boolean).join("|"),
+    [
+      names.length ? `@(?:${names.map((m) => escape(m.name)).join("|")})` : null,
+      labels.length ? `#(?:${labels.map(escape).join("|")})` : null,
+      "https?:\\/\\/[^\\s<]+[^\\s<.,:;\"')\\]!?]",
+    ]
+      .filter(Boolean)
+      .join("|"),
     "g",
   );
   let last = 0;
@@ -155,7 +165,13 @@ export const RichText: React.FC<{ text: string; mentions: { id: number; name: st
   while ((m = pattern.exec(text))) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     const hit = m[0];
-    if (hit.startsWith("@")) {
+    if (hit.startsWith("#")) {
+      parts.push(
+        <span key={i++} className="cx-rec-tag">
+          {hit}
+        </span>,
+      );
+    } else if (hit.startsWith("@")) {
       const who = names.find((n) => `@${n.name}` === hit);
       parts.push(
         <span key={i++} className={`cx-mention${who?.id === me ? " me" : ""}`}>

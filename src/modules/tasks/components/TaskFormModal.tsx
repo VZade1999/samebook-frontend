@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { DatePicker, Form, Input, Modal, Select, Spin, TimePicker, message } from "antd";
 import {
   AimOutlined,
@@ -21,6 +21,8 @@ import { tasksService } from "../services/tasksService";
 import { useTasksMeta } from "../hooks";
 import { LINK_META, PRIORITIES, PRIORITY_META, TYPE_META, TaskPriority, TaskType, emitTasksChanged, errText } from "../constants";
 import { Avatar, TypeIcon } from "./TaskBits";
+// Its own styles, so the form looks right wherever it opens (e.g. from Chat).
+import "../styles/tasks.scss";
 
 // Header gradient, icon and copy per type.
 const TYPE_LOOK: Record<TaskType, { from: string; to: string; icon: React.ReactNode; hint: string; card: string; placeholder: string }> = {
@@ -117,6 +119,13 @@ interface Props {
   defaultType?: TaskType;
   /** Pre-fill the due date (YYYY-MM-DD), e.g. when creating from the calendar. */
   defaultDueDate?: string;
+  /** Pre-fill the title and details, e.g. when making a task from a chat message. */
+  defaultTitle?: string;
+  defaultDescription?: string;
+  /** Pre-link a record (shown with its label without searching first). */
+  defaultLink?: { type: string; id: number; label: string } | null;
+  /** A line under the header saying where this task comes from. */
+  source?: React.ReactNode;
 }
 
 const myUserId = () => {
@@ -127,13 +136,15 @@ const myUserId = () => {
   }
 };
 
-const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defaultType, defaultDueDate }) => {
+const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defaultType, defaultDueDate, defaultTitle, defaultDescription, defaultLink, source }) => {
   const [form] = Form.useForm();
   const meta = useTasksMeta();
   const [saving, setSaving] = useState(false);
   const [parentOptions, setParentOptions] = useState<ParentRef[]>([]);
   const [linkOptions, setLinkOptions] = useState<{ value: number; label: string }[]>([]);
   const [linkLoading, setLinkLoading] = useState(false);
+  /** A record to link once the link type is set (consumed by the link-type effect). */
+  const presetLink = useRef<{ type: string; id: number; label: string } | null>(null);
 
   const typeChoices = useMemo<TaskType[]>(() => {
     if (parent) return ALLOWED_CHILDREN[parent.type];
@@ -155,7 +166,11 @@ const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defa
       assignee_id: myUserId() ?? undefined,
       parent_id: parent?.id,
       due_date: defaultDueDate ? dayjs(defaultDueDate) : undefined,
+      title: defaultTitle ? defaultTitle.slice(0, 200) : undefined,
+      description: defaultDescription ? defaultDescription.slice(0, 10000) : undefined,
+      link_type: defaultLink?.type,
     });
+    presetLink.current = defaultLink || null;
     setLinkOptions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -189,7 +204,7 @@ const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defa
       .linkSearch(linkType, q)
       .then((r) =>
         setLinkOptions(
-          (r.data.data || []).map((o: any) => ({ value: o.id, label: o.sub ? `${o.label} â€” ${o.sub}` : o.label })),
+          (r.data.data || []).map((o: any) => ({ value: o.id, label: o.sub ? `${o.label} — ${o.sub}` : o.label })),
         ),
       )
       .catch(() => setLinkOptions([]))
@@ -197,6 +212,14 @@ const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defa
   };
 
   useEffect(() => {
+    const preset = presetLink.current;
+    if (preset && linkType === preset.type) {
+      // Opened with a record already chosen (e.g. from a chat message).
+      presetLink.current = null;
+      setLinkOptions([{ value: preset.id, label: preset.label }]);
+      form.setFieldValue("link_id", preset.id);
+      return;
+    }
     form.setFieldValue("link_id", undefined);
     setLinkOptions([]);
     if (linkType) searchLinks("");
@@ -277,6 +300,7 @@ const TaskFormModal: React.FC<Props> = ({ open, onClose, onCreated, parent, defa
               <TypeIcon type={parent.type} size={18} /> <b>{parent.key}</b> <span>{parent.title}</span>
             </div>
           )}
+          {source && <div className="tf-parent tf-source">{source}</div>}
         </div>
 
         {!meta ? (
