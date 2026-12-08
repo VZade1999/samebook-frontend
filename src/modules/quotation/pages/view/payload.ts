@@ -18,7 +18,8 @@ export const documentPayload = (values: any) => {
   const subTotal = Number(values.subTotal || 0);
   const discountPercent = Number(values.discount || 0);
   // The overall discount on top of the line discounts, as an amount.
-  const discountAmount = Number(values.discount_amount ?? (subTotal * discountPercent) / 100);
+  // Rounded to the paisa, as the form shows it (5% of 4,194.30 = 209.72).
+  const discountAmount = Math.round((Number(values.discount_amount ?? (subTotal * discountPercent) / 100) + Number.EPSILON) * 100) / 100;
   const taxableAmount = subTotal - discountAmount;
   const cgstPercent = Number(values.cgst || 0),
     sgstPercent = Number(values.sgst || 0),
@@ -35,6 +36,10 @@ export const documentPayload = (values: any) => {
     billing_address_id: values.billingAddressId,
     shipping_address_id: values.shippingAddressId,
     issuing_location_id: values.issuing_location_id,
+    // "Place of supply" on the form: the server splits GST by it (CGST + SGST in
+    // your state, IGST otherwise) and saves it. Without it, a customer with no
+    // address was charged IGST even when picked in your state.
+    place_of_supply: values.placeOfOrder || undefined,
     customer_name: values.customerName,
     customer_type: values.customerType,
     customer_gst_number: values.customerGSTN,

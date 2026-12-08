@@ -42,6 +42,8 @@ import {
   parseJsonField,
 } from "./view/shared";
 import { documentPayload } from "./view/payload";
+import { GST_STATE_CODES } from "@/utils/taxType";
+import { discountBreakdown, overallDiscountPercent } from "@/utils/pdf/pdfData";
 import type { QuotationSummaryData } from "./view/types";
 import "@/modules/dashboard/styles/dashboard.scss";
 import "../styles/quotation.scss";
@@ -299,12 +301,17 @@ const QuotationPage = () => {
         discounted_price: item.discounted_rate ?? item.discounted_price,
         total: item.total ?? item.amount,
       })),
-      subTotal: selectedQuotation.sub_total,
-      discount: selectedQuotation.discount,
+      // The form's "Items subtotal" is the items after their own discounts; the
+      // saved sub_total is the list price, which showed a wrong grand total on edit.
+      subTotal: discountBreakdown(selectedQuotation, selectedQuotation.items || []).itemsNet,
+      // The overall discount % (the server keeps only its amount, together with the
+      // item discounts) — it used to come back empty, so an edit dropped it.
+      discount: overallDiscountPercent(selectedQuotation),
       cgst: selectedQuotation.cgst_percent,
       sgst: selectedQuotation.sgst_percent,
       igst: selectedQuotation.igst_percent,
-      placeOfOrder: billingSnapshot?.state || shippingSnapshot?.state,
+      // The place of supply it was saved with; older quotations: the address state.
+      placeOfOrder: GST_STATE_CODES[selectedQuotation.place_of_supply_code] || billingSnapshot?.state || shippingSnapshot?.state,
       issuing_location_id: selectedQuotation.issuing_location_id,
       transport: selectedQuotation.transport_charges,
       grandTotal: selectedQuotation.grand_total,
@@ -458,12 +465,12 @@ const QuotationPage = () => {
           discount: item.discount_percent,
           total: item.amount,
         })),
-        subTotal: record.sub_total,
-        discount: record.discount,
+        subTotal: record.items?.length ? discountBreakdown(record, record.items).itemsNet : undefined,
+        discount: overallDiscountPercent(record),
         cgst: record.cgst_percent,
         sgst: record.sgst_percent,
         igst: record.igst_percent,
-        placeOfOrder: bs?.state || ss?.state,
+        placeOfOrder: GST_STATE_CODES[record.place_of_supply_code] || bs?.state || ss?.state,
         issuing_location_id: record.issuing_location_id,
         transport: record.transport_charges,
         grandTotal: record.grand_total,

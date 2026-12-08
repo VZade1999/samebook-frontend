@@ -1,7 +1,7 @@
 import { notification } from "antd";
-import { BAD, MUTED, PdfKit, type Column, type Fact, type ItemCell } from "@/utils/pdf/pdfKit";
-import { addressLines, amount, date, parseJson, pct, qty, withDate } from "@/utils/pdf/pdfFormat";
-import { bankRows, lineNet, sellerFromSnapshot, storedCompany, totalRows } from "@/utils/pdf/pdfData";
+import { BAD, MUTED, PdfKit, type Fact } from "@/utils/pdf/pdfKit";
+import { addressLines, date, parseJson, withDate } from "@/utils/pdf/pdfFormat";
+import { bankRows, itemTable, placeOfSupplyText, sellerFromSnapshot, storedCompany, totalRows } from "@/utils/pdf/pdfData";
 
 /**
  * The quotation PDF: letterhead, key facts (number, date, valid until, the
@@ -28,6 +28,7 @@ export async function downloadQuotationPDF(quotation: any, fetchQuotationDetails
     ]
       .filter(Boolean)
       .join("   ·   ");
+    const placeOfSupply = placeOfSupplyText(data, billing, shipping);
     const grand = Number(data.grand_total || 0);
     const validTill = date(data.validity_date);
     const status = String(data.status || "").toUpperCase();
@@ -46,35 +47,22 @@ export async function downloadQuotationPDF(quotation: any, fetchQuotationDetails
         ? { label: "Your PO", value: withDate(data.customer_po_number, data.customer_po_date) }
         : { label: "Quotation Total", value: kit.money(grand), accent: true },
     ];
-    const cols: Column[] = [
-      { header: "#", width: 24, align: "center" },
-      { header: "ITEM & DESCRIPTION" },
-      { header: "HSN/SAC", width: 58, align: "center" },
-      { header: "QTY", width: 62, align: "right" },
-      { header: `RATE (${cur})`, width: 70, align: "right" },
-      { header: "DISC.", width: 44, align: "right" },
-      { header: `AMOUNT (${cur})`, width: 82, align: "right" },
-    ];
-    const rows = items.map((it, i) => [
-      String(i + 1),
-      {
-        content: it.description ? `${it.product_name || ""}\n${it.description}` : String(it.product_name || ""),
-        name: String(it.product_name || "—"),
-        sub: it.description || null,
-      } as ItemCell,
-      it.hsn_code || "—",
-      `${qty(it.qty)}${it.unit ? ` ${it.unit}` : ""}`,
-      amount(it.rate),
-      Number(it.discount_percent) > 0 ? pct(it.discount_percent) : "—",
-      amount(lineNet(it)),
-    ]);
+    // Items with the list rate, discount and net rate when there are discounts.
+    const { cols, rows } = itemTable(items, cur);
 
     kit.beginCopy(null);
     let y = kit.header({ seller, title: "QUOTATION", number: data.quotation_number || "" });
     y = kit.facts(y, facts) + 12;
     y =
       kit.parties(y, [
-        { title: "Quotation for", name: data.customer_name || "—", lines: billLines, gstin: data.customer_gst_number || billing.gst_number || "Unregistered", meta: contact ? [contact] : [] },
+        {
+          title: "Quotation for",
+          name: data.customer_name || "—",
+          lines: billLines,
+          gstin: data.customer_gst_number || billing.gst_number || "Unregistered",
+          // The state that decides CGST + SGST or IGST — printed so the split can be checked.
+          meta: [placeOfSupply ? `Place of supply: ${placeOfSupply}` : null, contact || null].filter(Boolean) as string[],
+        },
         { title: "Deliver to", name: data.customer_name || "—", lines: sameAddress ? [] : shipLines, empty: "Same as the billing address" },
       ]) + 12;
     y = kit.table(y, cols, rows) + 12;

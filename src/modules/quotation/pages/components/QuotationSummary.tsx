@@ -29,9 +29,20 @@ export interface QuotationTotals {
   /** The value GST is charged on: items after the discount, plus transport when it is taxed. */
   taxable: number;
   grandTotal: number;
+  /** Qty × rate before any discount (the list price). */
+  gross: number;
+  /** Taken off by the items' own discounts. */
+  lineDiscount: number;
+  /** Item + overall discounts together, and that as a % of the list price. */
+  saved: number;
+  savedPct: number;
 }
 
 const ZERO: QuotationTotals = {
+  gross: 0,
+  lineDiscount: 0,
+  saved: 0,
+  savedPct: 0,
   subTotal: 0,
   discount: 0,
   discountAmount: 0,
@@ -91,6 +102,7 @@ const QuotationSummary: React.FC<{
     dayjs.isDayjs(invoiceDate) && dayjs.isDayjs(dueDate) ? dueDate.startOf("day").diff(invoiceDate.startOf("day"), "day") : null;
 
   const subTotal = Form.useWatch("subTotal", form);
+  const items = Form.useWatch("items", form);
   const discount = Form.useWatch("discount", form);
   const cgst = Form.useWatch("cgst", form);
   const sgst = Form.useWatch("sgst", form);
@@ -144,7 +156,8 @@ const QuotationSummary: React.FC<{
     const discountPercent = safe(discount);
     const transportCharges = safe(transport);
 
-    const discountAmount = (sub * discountPercent) / 100;
+    // Rounded to the paisa, as it is sent and saved (5% of 4,194.30 = 209.72, not 209.715).
+    const discountAmount = Math.round(((sub * discountPercent) / 100 + Number.EPSILON) * 100) / 100;
     const taxable = sub - discountAmount;
     // The GST base: transport joins the items when it is taxed.
     const base = taxable + (transportGst ? transportCharges : 0);
@@ -154,8 +167,16 @@ const QuotationSummary: React.FC<{
     const totalTax = cgstAmount + sgstAmount + igstAmount;
     const combinedTaxPercent = isNoGst ? 0 : isIntraState ? safe(cgst) + safe(sgst) : safe(igst);
     const round = (v: number) => parseFloat(safe(v).toFixed(2));
+    // The list price (qty × rate) and what the items' own discounts take off it.
+    const gross = round((Array.isArray(items) ? items : []).reduce((s: number, it: any) => s + safe(it?.quantity) * safe(it?.price), 0));
+    const lineDiscount = Math.max(0, round(gross - sub));
+    const saved = round(lineDiscount + discountAmount);
 
     const next: QuotationTotals = {
+      gross,
+      lineDiscount,
+      saved,
+      savedPct: gross > 0 ? (saved / gross) * 100 : 0,
       subTotal: sub,
       discount: discountPercent,
       discountAmount: round(discountAmount),
@@ -178,7 +199,7 @@ const QuotationSummary: React.FC<{
       transport: transportCharges,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subTotal, discount, cgst, sgst, igst, transport, placeOfOrder, form, isIntraState, isNoGst, transportGst]);
+  }, [subTotal, items, discount, cgst, sgst, igst, transport, placeOfOrder, form, isIntraState, isNoGst, transportGst]);
 
   const validityDays = validity && dayjs.isDayjs(validity) ? validity.startOf("day").diff(dayjs().startOf("day"), "day") : null;
 
@@ -218,17 +239,22 @@ const QuotationSummary: React.FC<{
 
         <Row gutter={[14, 0]}>
           <Col xs={24} sm={12} lg={6}>
-            <Form.Item label="Items subtotal" name="subTotal">
+            <Form.Item label="Items subtotal" name="subTotal" tooltip="The items after their own discounts">
               <InputNumber min={0} step={0.01} disabled prefix="₹" placeholder="0.00" />
             </Form.Item>
+            {totals.lineDiscount > 0 && (
+              <div className="qs-hint">
+                List price {rupees(totals.gross)} − item discounts <b>{rupees(totals.lineDiscount)}</b>
+              </div>
+            )}
           </Col>
           <Col xs={24} sm={12} lg={6}>
-            <Form.Item label="Discount" name="discount">
+            <Form.Item label="Overall discount" name="discount" tooltip="An extra discount on the whole quotation, on top of the item discounts. Printed on the PDF.">
               <InputNumber min={0} max={100} step={0.01} suffix="%" placeholder="0" />
             </Form.Item>
             {totals.discountAmount > 0 && (
               <div className="qs-hint">
-                <GiftOutlined /> Saves the customer <b>{rupees(totals.discountAmount)}</b>
+                <GiftOutlined /> Takes off another <b>{rupees(totals.discountAmount)}</b>
               </div>
             )}
           </Col>
@@ -269,19 +295,37 @@ const QuotationSummary: React.FC<{
           </Col>
         </Row>
 
+        {/* The same breakdown the customer sees on the PDF: list price → discounts → taxable value → GST. */}
         <div className="qs-grand" aria-live="polite">
           <div>
             <div className="qs-grand-label">Grand total</div>
             <div className="qs-grand-amount">{rupees(totals.grandTotal)}</div>
+            {totals.saved > 0.005 && (
+              <div className="qs-grand-save">
+                <GiftOutlined /> Customer saves {rupees(totals.saved)} · {Number(totals.savedPct.toFixed(2))}% off the list price
+              </div>
+            )}
           </div>
           <div className="qs-grand-break">
+            {totals.lineDiscount > 0.005 && (
+              <>
+                <div>
+                  <span>List price</span>
+                  <b>{rupees(totals.gross)}</b>
+                </div>
+                <div className="save">
+                  <span>Item discounts</span>
+                  <b>−{rupees(totals.lineDiscount)}</b>
+                </div>
+              </>
+            )}
             <div>
-              <span>Subtotal</span>
+              <span>Items subtotal</span>
               <b>{rupees(totals.subTotal)}</b>
             </div>
             {totals.discountAmount > 0 && (
-              <div>
-                <span>Discount</span>
+              <div className="save">
+                <span>Overall discount ({Number(totals.discount.toFixed(2))}%)</span>
                 <b>−{rupees(totals.discountAmount)}</b>
               </div>
             )}
@@ -292,13 +336,28 @@ const QuotationSummary: React.FC<{
                 <b>+{rupees(totals.transport)}</b>
               </div>
             )}
-            {totals.gstAmount > 0 && (
+            {totals.gstAmount > 0 && (totals.discountAmount > 0 || totals.transportTaxed) && (
               <div>
-                <span>
-                  {isIntraState ? "CGST + SGST" : "IGST"}
-                  {totals.transportTaxed ? ` on ${rupees(totals.taxable)}` : ""}
-                </span>
-                <b>+{rupees(totals.gstAmount)}</b>
+                <span>Taxable value</span>
+                <b>{rupees(totals.taxable)}</b>
+              </div>
+            )}
+            {totals.cgstAmount > 0 && (
+              <>
+                <div>
+                  <span>CGST {Number(cgst) || 0}%</span>
+                  <b>+{rupees(totals.cgstAmount)}</b>
+                </div>
+                <div>
+                  <span>SGST {Number(sgst) || 0}%</span>
+                  <b>+{rupees(totals.sgstAmount)}</b>
+                </div>
+              </>
+            )}
+            {totals.igstAmount > 0 && (
+              <div>
+                <span>IGST {Number(igst) || 0}%</span>
+                <b>+{rupees(totals.igstAmount)}</b>
               </div>
             )}
             {totals.transport > 0 && !totals.transportTaxed && (

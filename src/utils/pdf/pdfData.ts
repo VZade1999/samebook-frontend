@@ -4,8 +4,9 @@
 
 import { StorageService } from "@/storage";
 import { docTaxesTransport, gstBase } from "@/utils/transportGst";
-import { amount, parseJson, pct } from "./pdfFormat";
-import type { Seller, TotalRow } from "./pdfKit";
+import { GST_STATE_CODES, getStateCodeFromGstin } from "@/utils/taxType";
+import { amount, parseJson, pct, qty, stateWithCode } from "./pdfFormat";
+import type { Column, ItemCell, Seller, TotalRow } from "./pdfKit";
 
 const num = (v: unknown) => {
   const n = Number(v);
@@ -77,33 +78,136 @@ export const bankRows = (snapshot: unknown): [string, string][] => {
   return rows.filter(([, v]) => v !== null && v !== undefined && String(v).trim()).map(([k, v]) => [k, String(v).trim()]);
 };
 
+/**
+ * "Maharashtra (27)": the place of supply saved on a quotation or invoice
+ * (what its CGST + SGST / IGST split used). Older documents: the billing or
+ * shipping address state, else the state in the customer's GSTIN.
+ */
+export const placeOfSupplyText = (data: any, billing?: any, shipping?: any): string | null => {
+  const saved = String(data?.place_of_supply_code || "").trim();
+  if (GST_STATE_CODES[saved]) return `${GST_STATE_CODES[saved]} (${saved})`;
+  const state = String(billing?.state || shipping?.state || "").trim();
+  if (state) return stateWithCode(state);
+  const code = getStateCodeFromGstin(data?.customer_gst_number);
+  return code ? `${GST_STATE_CODES[code]} (${code})` : null;
+};
+
 /** A line's value after its own discount. */
 export const lineNet = (it: any) =>
   it?.total !== undefined && it?.total !== null ? num(it.total) : round2(num(it?.qty) * num(it?.rate) * (1 - num(it?.discount_percent) / 100));
 
 /**
- * The totals rows, adding up to the grand total: items (after their own
- * discounts), the overall discount, taxable value, GST that applies,
- * transport, and a round-off line only when the stored figures need one.
- * Transport that carried GST (transport_gst) is part of the taxable value,
- * so it is listed before it; older documents list it after the GST.
+ * The items table of a quotation or invoice. With item discounts the customer
+ * sees the list rate, the discount and the price per unit after it (net
+ * rate); without any, the plain columns (more room for the item name).
+ */
+export const itemTable = (items: any[], cur: string): { cols: Column[]; rows: (string | ItemCell)[][] } => {
+  const discounted = items.some((it) => num(it?.discount_percent) > 0);
+  const netRate = (it: any) =>
+    it?.discounted_rate !== undefined && it?.discounted_rate !== null ? num(it.discounted_rate) : num(it?.qty) ? lineNet(it) / num(it.qty) : num(it?.rate);
+  const cols: Column[] = discounted
+    ? [
+        { header: "#", width: 22, align: "center" },
+        { header: "ITEM & DESCRIPTION" },
+        { header: "HSN/SAC", width: 54, align: "center" },
+        { header: "QTY", width: 56, align: "right" },
+        { header: `RATE (${cur})`, width: 64, align: "right" },
+        { header: "DISC.", width: 40, align: "right" },
+        { header: `NET RATE (${cur})`, width: 68, align: "right" },
+        { header: `AMOUNT (${cur})`, width: 78, align: "right" },
+      ]
+    : [
+        { header: "#", width: 24, align: "center" },
+        { header: "ITEM & DESCRIPTION" },
+        { header: "HSN/SAC", width: 58, align: "center" },
+        { header: "QTY", width: 62, align: "right" },
+        { header: `RATE (${cur})`, width: 76, align: "right" },
+        { header: `AMOUNT (${cur})`, width: 86, align: "right" },
+      ];
+  const rows = items.map((it, i) => [
+    String(i + 1),
+    {
+      content: it.description ? `${it.product_name || ""}\n${it.description}` : String(it.product_name || ""),
+      name: String(it.product_name || "—"),
+      sub: it.description || null,
+    } as ItemCell,
+    it.hsn_code || "—",
+    `${qty(it.qty)}${it.unit ? ` ${it.unit}` : ""}`,
+    amount(it.rate),
+    ...(discounted ? [num(it.discount_percent) > 0 ? pct(it.discount_percent) : "—", amount(netRate(it))] : []),
+    amount(lineNet(it)),
+  ]);
+  return { cols, rows };
+};
+
+/** A percentage for a label: 48.56 → "48.56%", 5 → "5%". */
+const pctText = (v: number) => `${Number(v.toFixed(2))}%`;
+
+/**
+ * Where the price came from, for the customer: the list price (qty × rate),
+ * the items' own discounts, the overall discount on top, and what's left to
+ * tax. The stored discount_amount holds both discounts together, so the
+ * overall one is what the items' net value exceeds the taxable value by
+ * (also right for older documents that stored the subtotal after the item
+ * discounts).
+ */
+export const discountBreakdown = (data: any, items: any[]) => {
+  const gross = round2(items.reduce((s, it) => s + num(it?.qty ?? it?.quantity) * num(it?.rate ?? it?.price), 0));
+  const itemsNet = round2(items.reduce((s, it) => s + lineNet(it), 0));
+  const taxable = round2(num(data?.sub_total) - num(data?.discount_amount));
+  const lineDiscount = Math.max(0, round2(gross - itemsNet));
+  const overall = Math.max(0, round2(itemsNet - taxable));
+  const saved = round2(lineDiscount + overall);
+  return {
+    /** Qty × rate, before any discount. */
+    gross,
+    /** Taken off by the items' own discounts. */
+    lineDiscount,
+    /** After the items' own discounts. */
+    itemsNet,
+    /** The overall discount on top, and its % of the items' net value (as entered on the form). */
+    overall,
+    overallPct: itemsNet > 0 ? (overall / itemsNet) * 100 : 0,
+    /** Items' value after every discount (transport not included). */
+    taxable,
+    /** Both discounts together, and that as a % of the list price. */
+    saved,
+    savedPct: gross > 0 ? (saved / gross) * 100 : 0,
+  };
+};
+
+/**
+ * The overall discount % to show when a saved document is opened for editing
+ * (the server keeps only the amount, together with the item discounts).
+ */
+export const overallDiscountPercent = (data: any) => {
+  const b = discountBreakdown(data, Array.isArray(data?.items) ? data.items : []);
+  return b.overall > 0.005 ? Number(b.overallPct.toFixed(2)) : 0;
+};
+
+/**
+ * The totals rows, adding up to the grand total. With a discount the
+ * customer sees where the price came from: the list price, the items' own
+ * discounts, the overall discount, then the taxable value, GST, transport,
+ * and a round-off line only when the stored figures need one. Transport that
+ * carried GST (transport_gst) is part of the taxable value, so it is listed
+ * before it; older documents list it after the GST.
  */
 export const totalRows = (data: any, items: any[], money: (v: unknown) => string, minus = "−"): TotalRow[] => {
-  const itemsNet = round2(items.reduce((s, it) => s + lineNet(it), 0));
-  const sub = num(data.sub_total);
-  const disc = num(data.discount_amount);
-  const taxable = round2(sub - disc);
+  const b = discountBreakdown(data, items);
+  const taxable = b.taxable;
   const transport = num(data.transport_charges);
   const taxedTransport = transport > 0 && docTaxesTransport(data);
-  // Older documents stored the subtotal after line discounts.
-  const subIsNet = Math.abs(itemsNet - sub) < 0.01;
-  const overall = subIsNet ? disc : round2(itemsNet - taxable);
   const rows: TotalRow[] = [];
-  // Items total only when something is added to or taken off it; otherwise it equals the taxable value.
-  if (overall > 0.005 || taxedTransport) {
-    rows.push({ label: subIsNet ? "Subtotal" : "Items total", value: money(subIsNet ? sub : itemsNet) });
+  if (b.lineDiscount > 0.005 || b.overall > 0.005) {
+    rows.push({ label: "Total at list price", value: money(b.gross) });
+    if (b.lineDiscount > 0.005) rows.push({ label: "Item discounts", value: `${minus} ${money(b.lineDiscount)}`, tone: "good" });
+    if (b.lineDiscount > 0.005 && b.overall > 0.005) rows.push({ label: "Items total", value: money(b.itemsNet) });
+    if (b.overall > 0.005) rows.push({ label: `Overall discount (${pctText(b.overallPct)})`, value: `${minus} ${money(b.overall)}`, tone: "good" });
+  } else if (taxedTransport) {
+    // Items total only when something is added to it; otherwise it equals the taxable value.
+    rows.push({ label: "Items total", value: money(b.itemsNet) });
   }
-  if (overall > 0.005) rows.push({ label: "Discount", value: `${minus} ${money(overall)}` });
   if (taxedTransport) rows.push({ label: "Transport", value: money(transport) });
   rows.push({ label: "Taxable value", value: money(gstBase(taxable, transport, taxedTransport)) });
   const cgst = num(data.cgst_amount);

@@ -32,6 +32,11 @@ const indianStates = [
   "Ladakh",
   "Chandigarh",
   "Puducherry",
+  // Union territories with their own GST state code (they were missing, so
+  // customers there couldn't be given a place of supply).
+  "Andaman and Nicobar Islands",
+  "Dadra and Nagar Haveli",
+  "Lakshadweep",
 ];
 
 

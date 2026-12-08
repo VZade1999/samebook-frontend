@@ -11,6 +11,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { indianStates } from "../../../../utils/masterData/stata";
+import { GST_STATE_CODES, getStateCodeFromGstin } from "@/utils/taxType";
 import { useDispatch, useSelector } from "react-redux";
 import { getCustomers } from "@/modules/customers/redux/customerActions";
 import AddCustomerModal from "@/modules/customers/components/AddCustomerModal";
@@ -43,7 +44,8 @@ export const customerFormFields = (customer: any) => {
       customerName: customer.display_name, companyName: customer.company_name,
       customerGSTN: customer.gst_number || billingAddress?.gst_number,
       customerEmail: primaryContact?.email, customerPhone: primaryContact?.phone,
-      placeOfOrder: billingAddress?.state,
+      // Place of supply: the billing address state, else the state in their GSTIN; otherwise the person picks it.
+      placeOfOrder: billingAddress?.state || GST_STATE_CODES[getStateCodeFromGstin(customer.gst_number || billingAddress?.gst_number) || ""] || undefined,
       contactPersonId: primaryContact?.id, billingAddressId: billingAddress?.id, shippingAddressId: shippingAddress?.id,
       billingAddress: joinAddress(billingAddress),
       shippingAddress: joinAddress(shippingAddress),
@@ -228,7 +230,12 @@ const CustomerDetails = ({ docName = "quotation" }: { docName?: string }) => {
 
         <Row gutter={[14, 0]}>
           <Col xs={24} md={12}>
-            <Form.Item label="Place of supply" name="placeOfOrder" tooltip="Decides CGST + SGST (same state as you) or IGST (another state)">
+            <Form.Item
+              label="Place of supply"
+              name="placeOfOrder"
+              tooltip="The state the goods or services go to. Decides CGST + SGST (same state as you) or IGST (another state), and is printed on the PDF."
+              rules={[{ required: true, message: "Choose the place of supply (the customer's state)" }]}
+            >
               <Select
                 showSearch
                 placeholder="Select state"

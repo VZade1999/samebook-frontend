@@ -1,9 +1,9 @@
 import { notification } from "antd";
 import { getTrail } from "@/modules/document-links/documentLinksService";
 import type { Trail } from "@/modules/document-links/types";
-import { BAD, GOOD, PdfKit, type Column, type ItemCell, type TotalRow } from "@/utils/pdf/pdfKit";
-import { addressLines, amount, date, parseJson, pct, qty, stateWithCode, uniq, withDate } from "@/utils/pdf/pdfFormat";
-import { bankRows, hsnSummary, lineNet, sellerFromSnapshot, storedCompany, totalRows } from "@/utils/pdf/pdfData";
+import { BAD, GOOD, PdfKit, type TotalRow } from "@/utils/pdf/pdfKit";
+import { addressLines, date, parseJson, uniq, withDate } from "@/utils/pdf/pdfFormat";
+import { bankRows, hsnSummary, itemTable, placeOfSupplyText, sellerFromSnapshot, storedCompany, totalRows } from "@/utils/pdf/pdfData";
 
 /** GST Rule 48: an invoice for goods is made in triplicate. */
 export const INVOICE_COPIES = ["ORIGINAL FOR RECIPIENT", "DUPLICATE FOR TRANSPORTER", "TRIPLICATE FOR SUPPLIER"] as const;
@@ -50,7 +50,7 @@ export async function downloadInvoicePDF(
     // ── References ──────────────────────────────────────────────────────────
     const refs = trail?.references;
     const pos = trail?.place_of_supply;
-    const placeOfSupply = pos ? `${pos.state}${pos.code ? ` (${pos.code})` : ""}` : stateWithCode(shipping.state || billing.state) || "—";
+    const placeOfSupply = pos ? `${pos.state}${pos.code ? ` (${pos.code})` : ""}` : placeOfSupplyText(data, billing, shipping) || "—";
     const challans = refs?.challans || [];
     // The invoice's own dispatch details (when it travels with the goods), then those of the challans it bills.
     const own = refs?.dispatch || {
@@ -105,28 +105,8 @@ export async function downloadInvoicePDF(
     if (status === "CANCELLED" || status === "SUPERSEDED") kit.stamp("CANCELLED", BAD);
     else if (grand > 0 && balance <= 0.005) kit.stamp("PAID", GOOD);
 
-    const cols: Column[] = [
-      { header: "#", width: 24, align: "center" },
-      { header: "ITEM & DESCRIPTION" },
-      { header: "HSN/SAC", width: 58, align: "center" },
-      { header: "QTY", width: 62, align: "right" },
-      { header: `RATE (${cur})`, width: 70, align: "right" },
-      { header: "DISC.", width: 44, align: "right" },
-      { header: `AMOUNT (${cur})`, width: 82, align: "right" },
-    ];
-    const rows = items.map((it, i) => [
-      String(i + 1),
-      {
-        content: it.description ? `${it.product_name || ""}\n${it.description}` : String(it.product_name || ""),
-        name: String(it.product_name || "—"),
-        sub: it.description || null,
-      } as ItemCell,
-      it.hsn_code || "—",
-      `${qty(it.qty)}${it.unit ? ` ${it.unit}` : ""}`,
-      amount(it.rate),
-      Number(it.discount_percent) > 0 ? pct(it.discount_percent) : "—",
-      amount(lineNet(it)),
-    ]);
+    // Items with the list rate, discount and net rate when there are discounts.
+    const { cols, rows } = itemTable(items, cur);
     const after: TotalRow[] =
       paid > 0.005
         ? [

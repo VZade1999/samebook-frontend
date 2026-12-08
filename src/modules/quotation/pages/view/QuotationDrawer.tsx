@@ -45,6 +45,8 @@ import {
 } from "./shared";
 import LinkedDocuments from "@/modules/document-links/LinkedDocuments";
 import { docTaxesTransport, gstBase } from "@/utils/transportGst";
+import { discountBreakdown, placeOfSupplyText } from "@/utils/pdf/pdfData";
+import { parseJson } from "@/utils/pdf/pdfFormat";
 import { useNavigate } from "react-router-dom";
 import QuotationPurchases, { useCanOrderFor } from "@/modules/purchases/QuotationPurchases";
 
@@ -193,6 +195,8 @@ const QuotationDrawer: React.FC<{
   const business = parseJsonField(q?.business_details_snapshot) || {};
   const payment = parseJsonField(q?.payment_details_snapshot) || {};
   const items: any[] = q?.items || [];
+  // List price → item discounts → overall discount, as on the PDF.
+  const off = discountBreakdown(q || {}, items);
   const tax = Number(q?.cgst_amount || 0) + Number(q?.sgst_amount || 0) + Number(q?.igst_amount || 0);
   const createdBy = personName(q?.created_by_user);
   const busy = a.acting || fromCache;
@@ -377,14 +381,42 @@ const QuotationDrawer: React.FC<{
         </ul>
       </div>
       <div className="qd-card qd-totals">
-        <div>
-          <span>Subtotal</span>
-          <b>{rupees(q.sub_total)}</b>
-        </div>
-        {Number(q.discount_amount) > 0 && (
+        {off.lineDiscount > 0.005 || off.overall > 0.005 ? (
+          <>
+            <div>
+              <span>Total at list price</span>
+              <b>{rupees(off.gross)}</b>
+            </div>
+            {off.lineDiscount > 0.005 && (
+              <div>
+                <span>Item discounts</span>
+                <b>−{rupees(off.lineDiscount)}</b>
+              </div>
+            )}
+            {off.lineDiscount > 0.005 && off.overall > 0.005 && (
+              <div>
+                <span>Items total</span>
+                <b>{rupees(off.itemsNet)}</b>
+              </div>
+            )}
+            {off.overall > 0.005 && (
+              <div>
+                <span>Overall discount ({Number(off.overallPct.toFixed(2))}%)</span>
+                <b>−{rupees(off.overall)}</b>
+              </div>
+            )}
+            {/* With taxed transport the taxable value (transport included) follows below. */}
+            {!(Number(q.transport_charges) > 0 && docTaxesTransport(q)) && (
+              <div>
+                <span>Taxable value</span>
+                <b>{rupees(off.taxable)}</b>
+              </div>
+            )}
+          </>
+        ) : (
           <div>
-            <span>Discount{Number(q.discount_percent) ? ` (${Number(q.discount_percent)}%)` : ""}</span>
-            <b>−{rupees(q.discount_amount)}</b>
+            <span>Subtotal</span>
+            <b>{rupees(q.sub_total)}</b>
           </div>
         )}
         {/* Transport that carried GST is part of the taxable value, so it comes before the GST. */}
@@ -399,6 +431,12 @@ const QuotationDrawer: React.FC<{
               <b>{rupees(gstBase(Number(q.sub_total) - Number(q.discount_amount || 0), q.transport_charges, true))}</b>
             </div>
           </>
+        )}
+        {Number(q.cgst_amount) + Number(q.igst_amount) > 0 && placeOfSupplyText(q, parseJson(q.billing_address_snapshot), parseJson(q.shipping_address_snapshot)) && (
+          <div>
+            <span>Place of supply</span>
+            <b>{placeOfSupplyText(q, parseJson(q.billing_address_snapshot), parseJson(q.shipping_address_snapshot))}</b>
+          </div>
         )}
         {Number(q.cgst_amount) > 0 && (
           <div>
@@ -428,6 +466,14 @@ const QuotationDrawer: React.FC<{
           <span>Grand total</span>
           <b>{rupees(q.grand_total)}</b>
         </div>
+        {off.saved > 0.005 && (
+          <div>
+            <span>Customer saves</span>
+            <b className="qd-save">
+              {rupees(off.saved)} · {Number(off.savedPct.toFixed(2))}% off the list price
+            </b>
+          </div>
+        )}
       </div>
     </>
   );

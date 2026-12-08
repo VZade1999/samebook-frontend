@@ -365,6 +365,7 @@ const InvoicePage = () => {
       billing_address_id: p.billing_address_id,
       shipping_address_id: p.shipping_address_id || undefined,
       issuing_location_id: p.issuing_location_id || undefined,
+      place_of_supply: p.place_of_supply,
       business_details_snapshot: p.business_details_snapshot,
       payment_details_snapshot: p.payment_details_snapshot,
       items: p.items,
