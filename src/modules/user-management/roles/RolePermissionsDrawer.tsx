@@ -37,6 +37,7 @@ const AREAS: { section: string; keys: { key: string; label: string }[] }[] = [
       { key: "purchases", label: "Purchases" },
       { key: "accounts", label: "Accounts (ledger)" },
       { key: "ai_agent", label: "AI Assistant" },
+      { key: "connect", label: "Chat & Meetings" },
       { key: "attendance", label: "Attendance & leave" },
       { key: "leave", label: "Leave" },
       { key: "tasks", label: "Tasks" },

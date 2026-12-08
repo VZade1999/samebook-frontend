@@ -10,6 +10,7 @@ import {
   FileTextOutlined,
   FunnelPlotOutlined,
   LinkOutlined,
+  MessageOutlined,
   ReloadOutlined,
   RobotOutlined,
   ShoppingCartOutlined,
@@ -152,6 +153,21 @@ const LOOK: Record<string, ModuleLook> = {
     accessHint:
       "Ticked roles can open the assistant and talk to it. Give \"Configure AI Assistant\" in Roles & Permissions to anyone who should change its settings or see the team's usage.",
     afterConnect: "Admins can set a daily message limit or switch it to look-up only from the assistant's Settings.",
+  },
+  connect: {
+    icon: <MessageOutlined />,
+    color: "#0D9488",
+    bg: "#F0FDFA",
+    openPath: "/app/chat",
+    features: [
+      "1-to-1 chats and groups, live",
+      "Files and photos up to 25 MB",
+      "Who's online, typing and read ticks",
+      "@mentions, replies, reactions and search",
+    ],
+    accessHint:
+      "Ticked roles can chat with colleagues and make groups. Admins can read every chat — staff are told so on the Chat page. Chats never leave your company.",
+    afterConnect: "Open Chat and say hello to your team.",
   },
 };
 

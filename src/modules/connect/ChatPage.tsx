@@ -1,0 +1,944 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Modal, message as toast } from "antd";
+import {
+  ArrowLeftOutlined,
+  BellOutlined,
+  CloseCircleFilled,
+  EyeOutlined,
+  InfoCircleOutlined,
+  LockOutlined,
+  MessageOutlined,
+  PlusOutlined,
+  PushpinFilled,
+  ReloadOutlined,
+  SearchOutlined,
+  SoundOutlined,
+  TeamOutlined,
+  WifiOutlined,
+} from "@ant-design/icons";
+import { useSearchParams } from "react-router-dom";
+import "@/modules/dashboard/styles/dashboard.scss";
+import { useAccess } from "@/permissions/useAccess";
+import {
+  type AdminChat,
+  type ChatDetail,
+  type ChatMessage,
+  type ChatPerson,
+  type ChatSummary,
+  type SearchResults,
+  apiError,
+  chatApi,
+  clientId,
+  listTime,
+} from "./api";
+import { Avatar, PRESENCE_TEXT, companyName, myUserId } from "./ChatBits";
+import ChatComposer, { type Outgoing } from "./ChatComposer";
+import { ChatInfoDrawer, NewChatModal } from "./ChatDialogs";
+import ChatThread from "./ChatThread";
+import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
+import "./chat.scss";
+
+const byRecent = (a: ChatSummary, b: ChatSummary) =>
+  Number(b.pinned) - Number(a.pinned) || String(b.last_message_at || "").localeCompare(String(a.last_message_at || "")) || b.id - a.id;
+
+/** Chat & Meetings → Chat: your chats on the left, the conversation on the right. */
+const ChatPage: React.FC = () => {
+  const me = useMemo(() => myUserId(), []);
+  const company = useMemo(() => companyName(), []);
+  const { can } = useAccess();
+  const canManage = can("connect.manage");
+  const live = useLive();
+  const [params, setParams] = useSearchParams();
+  const activeId = Number(params.get("c")) || null;
+  const jumpParam = Number(params.get("m")) || null;
+
+  const [people, setPeople] = useState<ChatPerson[]>([]);
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tab, setTab] = useState<"mine" | "all">("mine");
+  const [adminChats, setAdminChats] = useState<AdminChat[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchResults | null>(null);
+
+  const [conv, setConv] = useState<ChatDetail | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [hasNewer, setHasNewer] = useState(false);
+  const [loadingConv, setLoadingConv] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
+  const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [newChat, setNewChat] = useState<{ open: boolean; mode: "person" | "group" }>({ open: false, mode: "person" });
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [dropped, setDropped] = useState<File[] | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [focusKey, setFocusKey] = useState(0);
+  const [notifyPerm, setNotifyPerm] = useState<string>(() => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
+
+  const seq = useRef(0);
+  const chatsRef = useRef<ChatSummary[] | null>(null);
+  chatsRef.current = chats;
+  const atBottom = useRef(true);
+  const readTimer = useRef<number | null>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [shellHeight, setShellHeight] = useState<number | null>(null);
+
+  // The chat fills the rest of the screen so the message box is always in view.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = shellRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      setShellHeight(Math.max(440, Math.min(1100, Math.round(window.innerHeight - top - 16))));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [chats === null, activeId]);
+
+  // ── loading ──────────────────────────────────────────────────────────────
+  const loadChats = useCallback(async () => {
+    try {
+      const list = await chatApi.conversations();
+      setChats(list);
+      setFailed(false);
+    } catch (e) {
+      setFailed(true);
+      if (!chats) toast.error(apiError(e, "Couldn't load your chats"));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const reloadSoon = useRef<number | null>(null);
+  const loadChatsSoon = useCallback(() => {
+    if (reloadSoon.current) window.clearTimeout(reloadSoon.current);
+    reloadSoon.current = window.setTimeout(loadChats, 400);
+  }, [loadChats]);
+
+  useEffect(() => {
+    loadChats();
+    chatApi.people().then(setPeople).catch(() => undefined);
+  }, [loadChats]);
+
+  // The sidebar badge and tab title follow this page's numbers while it's open.
+  useEffect(() => {
+    if (!chats) return;
+    const total = chats.filter((c) => !c.muted).reduce((s, c) => s + c.unread, 0);
+    chatLive.setUnread(total, chats.filter((c) => c.muted).map((c) => c.id));
+  }, [chats]);
+
+  useEffect(() => {
+    chatLive.viewing = activeId;
+    return () => {
+      chatLive.viewing = null;
+    };
+  }, [activeId]);
+
+  const loadAdmin = useCallback(async (q?: string) => {
+    try {
+      setAdminChats(await chatApi.adminConversations(q));
+    } catch (e) {
+      toast.error(apiError(e, "Couldn't load every chat"));
+    }
+  }, []);
+  useEffect(() => {
+    if (tab === "all") loadAdmin(query.trim().length >= 2 ? query.trim() : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  // Search: people, groups and messages (debounced).
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setResults(null);
+      if (tab === "all" && !q) loadAdmin();
+      return;
+    }
+    const t = window.setTimeout(() => {
+      if (tab === "all") loadAdmin(q);
+      else chatApi.search(q).then(setResults).catch(() => setResults(null));
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [query, tab, loadAdmin]);
+
+  const openConv = useCallback(
+    async (id: number | null, around?: number | null) => {
+      const mine = ++seq.current;
+      setReplyTo(null);
+      setEditing(null);
+      setInfoOpen(false);
+      setHighlightId(around || null);
+      if (!id) {
+        setConv(null);
+        setMessages([]);
+        return;
+      }
+      setLoadingConv(true);
+      try {
+        const [detail, page] = await Promise.all([chatApi.conversation(id), chatApi.messages(id, around ? { around } : {})]);
+        if (mine !== seq.current) return;
+        const summary = chatsRef.current?.find((c) => c.id === id);
+        const lastRead = summary?.last_read_message_id ?? detail.members.find((m) => m.is_me)?.last_read_message_id ?? 0;
+        const firstUnread = summary?.unread ? page.messages.find((m) => m.id > lastRead && m.sender?.id !== me && m.kind !== "SYSTEM")?.id ?? null : null;
+        setConv(detail);
+        setMessages(page.messages);
+        setHasOlder(page.has_older);
+        setHasNewer(page.has_newer);
+        setFirstUnreadId(firstUnread);
+        setFocusKey((k) => k + 1);
+        if (around) window.setTimeout(() => setHighlightId((h) => (h === around ? null : h)), 2600);
+      } catch (e) {
+        if (mine !== seq.current) return;
+        toast.error(apiError(e, "Couldn't open that chat"));
+        setConv(null);
+        setMessages([]);
+        setParams((p) => {
+          p.delete("c");
+          p.delete("m");
+          return p;
+        }, { replace: true });
+      } finally {
+        if (mine === seq.current) setLoadingConv(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [chats === null, me],
+  );
+
+  useEffect(() => {
+    if (chats === null && activeId) return; // wait for the list, to know where unread starts
+    if (activeId !== conv?.id || jumpParam) openConv(activeId, jumpParam);
+    if (jumpParam) {
+      setParams((p) => {
+        p.delete("m");
+        return p;
+      }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, jumpParam, chats === null]);
+
+  const select = (id: number | null, around?: number | null) => {
+    setParams(
+      (p) => {
+        if (id) p.set("c", String(id));
+        else p.delete("c");
+        if (around) p.set("m", String(around));
+        else p.delete("m");
+        return p;
+      },
+      { replace: !!activeId === !!id },
+    );
+    if (id === activeId && around) openConv(id, around);
+  };
+
+  const loadOlder = useCallback(async () => {
+    if (!conv || loadingOlder || !hasOlder || !messages.length) return;
+    setLoadingOlder(true);
+    const id = conv.id;
+    try {
+      const firstReal = messages.find((m) => m.id > 0);
+      const page = await chatApi.messages(id, { before: firstReal?.id });
+      if (seq.current && id === conv.id) {
+        setMessages((cur) => [...page.messages.filter((m) => !cur.some((x) => x.id === m.id)), ...cur]);
+        setHasOlder(page.has_older);
+      }
+    } catch (e) {
+      toast.error(apiError(e, "Couldn't load earlier messages"));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [conv, hasOlder, loadingOlder, messages]);
+
+  // ── reading ──────────────────────────────────────────────────────────────
+  const markRead = useCallback(() => {
+    if (!conv || conv.as_admin || document.hidden || !atBottom.current) return;
+    const last = [...messages].reverse().find((m) => m.id > 0);
+    const myLast = conv.members.find((m) => m.is_me)?.last_read_message_id || 0;
+    if (!last || last.id <= myLast) {
+      setChats((cur) => cur && cur.map((c) => (c.id === conv.id && c.unread ? { ...c, unread: 0 } : c)));
+      return;
+    }
+    if (readTimer.current) window.clearTimeout(readTimer.current);
+    readTimer.current = window.setTimeout(async () => {
+      try {
+        const r = await chatApi.read(conv.id, last.id);
+        setConv((c) => c && c.id === conv.id ? { ...c, members: c.members.map((m) => (m.is_me ? { ...m, last_read_message_id: r.last_read_message_id } : m)) } : c);
+        setChats((cur) => cur && cur.map((c) => (c.id === conv.id ? { ...c, unread: 0, last_read_message_id: r.last_read_message_id } : c)));
+      } catch {
+        // tried again on the next message or scroll
+      }
+    }, 500);
+  }, [conv, messages]);
+
+  useEffect(() => {
+    markRead();
+  }, [markRead]);
+  useEffect(() => {
+    const onVis = () => !document.hidden && markRead();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [markRead]);
+
+  // ── live updates ─────────────────────────────────────────────────────────
+  const upsertMessage = (m: ChatMessage) =>
+    setMessages((cur) => {
+      const i = cur.findIndex((x) => x.id === m.id || (!!m.client_id && x.client_id === m.client_id && x.sender?.id === m.sender?.id));
+      if (i >= 0) {
+        const next = cur.slice();
+        next[i] = m;
+        return next;
+      }
+      return [...cur, m];
+    });
+
+  const touchList = (convId: number, m: ChatMessage, countUnread: boolean) =>
+    setChats((cur) => {
+      if (!cur) return cur;
+      const i = cur.findIndex((c) => c.id === convId);
+      if (i < 0) {
+        loadChatsSoon();
+        return cur;
+      }
+      const c = cur[i];
+      const mine = m.sender?.id === me;
+      const updated: ChatSummary = {
+        ...c,
+        unread: countUnread && !mine && m.kind !== "SYSTEM" ? c.unread + 1 : c.unread,
+        last_message: {
+          id: m.id,
+          kind: m.kind,
+          sender_id: m.sender?.id ?? null,
+          sender_name: mine ? "You" : m.sender?.name ?? null,
+          preview: m.deleted ? "Message deleted" : (m.body || "").replace(/\s+/g, " ").slice(0, 90) || (m.files.length ? (m.files.length === 1 ? "📎 File" : `📎 ${m.files.length} files`) : ""),
+          created_at: m.created_at,
+        },
+        last_message_at: m.created_at,
+      };
+      return [...cur.slice(0, i), updated, ...cur.slice(i + 1)].sort(byRecent);
+    });
+
+  useLiveEvent((e: LiveEvent) => {
+    switch (e.t) {
+      case "msg.new": {
+        const open = conv?.id === e.conversation_id;
+        // While older messages are on screen, new ones wait behind "jump to the latest".
+        if (open && (!hasNewer || e.message.sender?.id === me)) upsertMessage(e.message);
+        touchList(e.conversation_id, e.message, !(open && !document.hidden && atBottom.current));
+        break;
+      }
+      case "msg.edit":
+        if (conv?.id === e.conversation_id) upsertMessage(e.message);
+        setChats((cur) => cur && cur.map((c) => (c.id === e.conversation_id && c.last_message?.id === e.message.id ? { ...c, last_message: { ...c.last_message!, preview: (e.message.body || "").replace(/\s+/g, " ").slice(0, 90) } } : c)));
+        break;
+      case "msg.delete":
+        if (conv?.id === e.conversation_id) setMessages((cur) => cur.map((m) => (m.id === e.message_id ? { ...m, deleted: true, body: null, files: [], reactions: [], mentions: [] } : m)));
+        setChats((cur) => cur && cur.map((c) => (c.id === e.conversation_id && c.last_message?.id === e.message_id ? { ...c, last_message: { ...c.last_message!, preview: "Message deleted" } } : c)));
+        break;
+      case "msg.react":
+        if (conv?.id === e.conversation_id) setMessages((cur) => cur.map((m) => (m.id === e.message_id ? { ...m, reactions: e.reactions } : m)));
+        break;
+      case "conv.read":
+        if (conv?.id === e.conversation_id) setConv((c) => c && { ...c, members: c.members.map((m) => (m.user_id === e.user_id ? { ...m, last_read_message_id: Math.max(m.last_read_message_id, e.message_id) } : m)) });
+        if (e.user_id === me) setChats((cur) => cur && cur.map((c) => (c.id === e.conversation_id ? { ...c, unread: 0 } : c)));
+        break;
+      case "conv.new":
+        loadChatsSoon();
+        break;
+      case "conv.update":
+        loadChatsSoon();
+        if (e.conversation_id === 0 && conv) refreshOpen();
+        else if (conv?.id === e.conversation_id) chatApi.conversation(conv.id).then((d) => setConv((c) => (c && c.id === d.id ? d : c))).catch(() => undefined);
+        if (tab === "all") loadAdmin(query.trim().length >= 2 ? query.trim() : undefined);
+        break;
+      case "conv.removed":
+        setChats((cur) => cur && cur.filter((c) => c.id !== e.conversation_id));
+        if (conv?.id === e.conversation_id && !conv.as_admin) {
+          toast.info(`You're no longer in ${conv.title}`);
+          select(null);
+        }
+        break;
+      default:
+        break;
+    }
+  });
+
+  /** After a reconnect or while polling: fetch what's new in the open chat. */
+  const refreshOpen = useCallback(async () => {
+    if (!conv) return;
+    const id = conv.id;
+    const lastReal = [...messages].reverse().find((m) => m.id > 0);
+    try {
+      const [page, detail] = await Promise.all([chatApi.messages(id, lastReal ? { after: lastReal.id, limit: 100 } : {}), chatApi.conversation(id)]);
+      if (conv?.id !== id) return;
+      setConv(detail);
+      if (page.messages.length) setMessages((cur) => [...cur, ...page.messages.filter((m) => !cur.some((x) => x.id === m.id || (m.client_id && x.client_id === m.client_id)))]);
+    } catch {
+      // next round
+    }
+  }, [conv, messages]);
+
+  // No live connection (not set up, or reconnecting): refresh on a timer while visible.
+  useEffect(() => {
+    if (live.state === "live") return;
+    const every = Math.max(10, live.pollSeconds) * 1000;
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      loadChats();
+      refreshOpen();
+    }, every);
+    return () => window.clearInterval(t);
+  }, [live.state, live.pollSeconds, loadChats, refreshOpen]);
+
+  // ── sending ──────────────────────────────────────────────────────────────
+  const deliver = async (pending: ChatMessage, o: { body: string; mentions: number[]; files: Outgoing["files"] }) => {
+    if (!conv) return;
+    const id = conv.id;
+    try {
+      const saved = await chatApi.send(id, { body: o.body, mentions: o.mentions, files: o.files, reply_to_id: pending.reply_to?.id ?? null, client_id: pending.client_id! });
+      setMessages((cur) => {
+        const has = cur.some((x) => x.id === saved.id);
+        return has ? cur.filter((x) => !(x.pending && x.client_id === pending.client_id)) : cur.map((x) => (x.client_id === pending.client_id && x.id === pending.id ? saved : x));
+      });
+      setConv((c) => c && c.id === id ? { ...c, members: c.members.map((m) => (m.is_me ? { ...m, last_read_message_id: saved.id } : m)) } : c);
+      touchList(id, saved, false);
+    } catch (e) {
+      setMessages((cur) => cur.map((x) => (x.client_id === pending.client_id && x.id === pending.id ? { ...x, pending: false, failed: apiError(e, "1") } : x)));
+    }
+  };
+
+  const outbox = useRef(new Map<string, { body: string; mentions: number[]; files: Outgoing["files"] }>());
+
+  const send = (o: Outgoing) => {
+    if (!conv || !me) return;
+    const cid = clientId();
+    const pending: ChatMessage = {
+      id: -Date.now(),
+      conversation_id: conv.id,
+      kind: "TEXT",
+      sender: { id: me, name: "You" },
+      body: o.body || (o.files.length ? `📎 Sending ${o.files.length === 1 ? "a file" : `${o.files.length} files`}…` : ""),
+      mentions: o.mentions,
+      files: [],
+      reactions: [],
+      reply_to: replyTo ? { id: replyTo.id, sender_name: replyTo.sender?.name, preview: replyTo.body || (replyTo.files.length ? "📎 File" : "") } : null,
+      client_id: cid,
+      edited: false,
+      deleted: false,
+      created_at: new Date().toISOString(),
+      pending: true,
+    };
+    o.localFiles.forEach((f) => f.preview && window.setTimeout(() => URL.revokeObjectURL(f.preview!), 60_000));
+    outbox.current.set(cid, { body: o.body, mentions: o.mentions, files: o.files });
+    setMessages((cur) => [...cur, pending]);
+    setReplyTo(null);
+    atBottom.current = true;
+    deliver(pending, o);
+  };
+
+  const retry = (m: ChatMessage) => {
+    const o = m.client_id ? outbox.current.get(m.client_id) : null;
+    if (!o) return;
+    setMessages((cur) => cur.map((x) => (x === m ? { ...x, pending: true, failed: undefined } : x)));
+    deliver({ ...m, pending: true, failed: undefined }, o);
+  };
+
+  const saveEdit = async (m: ChatMessage, body: string, mentions: number[]) => {
+    setEditing(null);
+    if (!body || body === m.body) return;
+    try {
+      upsertMessage(await chatApi.edit(m.id, body, mentions));
+    } catch (e) {
+      toast.error(apiError(e, "Couldn't save the change"));
+    }
+  };
+
+  const remove = (m: ChatMessage) =>
+    Modal.confirm({
+      title: "Delete this message?",
+      content: m.sender?.id === me ? "It's removed for everyone in the chat." : "You're deleting someone else's message as an Admin. It's removed for everyone.",
+      okText: "Delete",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await chatApi.remove(m.id);
+          setMessages((cur) => cur.map((x) => (x.id === m.id ? { ...x, deleted: true, body: null, files: [], reactions: [] } : x)));
+        } catch (e) {
+          toast.error(apiError(e, "Couldn't delete it"));
+        }
+      },
+    });
+
+  const react = async (m: ChatMessage, emoji: string) => {
+    try {
+      const r = await chatApi.react(m.id, emoji);
+      setMessages((cur) => cur.map((x) => (x.id === m.id ? { ...x, reactions: r.reactions } : x)));
+    } catch (e) {
+      toast.error(apiError(e, "Couldn't react"));
+    }
+  };
+
+  const jumpTo = (id: number) => {
+    if (messages.some((m) => m.id === id)) {
+      setHighlightId(id);
+      window.setTimeout(() => setHighlightId((h) => (h === id ? null : h)), 2200);
+    } else if (conv) openConv(conv.id, id);
+  };
+
+  const openDirectWith = async (userId: number) => {
+    try {
+      const d = await chatApi.openDirect(userId);
+      await loadChats();
+      setTab("mine");
+      setQuery("");
+      select(d.id);
+    } catch (e) {
+      toast.error(apiError(e, "Couldn't open that chat"));
+    }
+  };
+
+  const askPopups = async () => {
+    try {
+      const p = await Notification.requestPermission();
+      setNotifyPerm(p);
+      if (p === "granted") toast.success("Pop-ups are on for new messages while SameBook is in the background.");
+    } catch {
+      // not supported
+    }
+  };
+
+  // ── render ───────────────────────────────────────────────────────────────
+  const onlineCount = people.filter((p) => !p.is_me && live.presenceOf(p.id) !== "offline").length;
+  const totalUnread = (chats || []).filter((c) => !c.muted).reduce((s, c) => s + c.unread, 0);
+  const typingNames = conv ? live.whoIsTyping(conv.id).map((id) => conv.members.find((m) => m.user_id === id)?.name.split(" ")[0] || "Someone") : [];
+  const stateChip =
+    live.state === "live" ? (
+      <span className="cx-live on">
+        <i /> Live
+      </span>
+    ) : live.state === "polling" ? (
+      <span className="cx-live poll" title={`Live updates aren't switched on for this server yet — chats refresh every ${live.pollSeconds} seconds.`}>
+        <ReloadOutlined /> Every {live.pollSeconds}s
+      </span>
+    ) : (
+      <span className="cx-live off">
+        <WifiOutlined /> Reconnecting…
+      </span>
+    );
+
+  const renderChatItem = (c: ChatSummary) => {
+    const typing = live.whoIsTyping(c.id).filter((id) => id !== me);
+    const pres = c.other ? live.presenceOf(c.other.id) : null;
+    const who = c.kind === "GROUP" && c.last_message?.sender_name ? `${c.last_message.sender_name}: ` : c.last_message?.sender_name === "You" ? "You: " : "";
+    return (
+      <li key={c.id}>
+        <button type="button" className={`cx-item${c.id === activeId ? " active" : ""}${c.unread ? " unread" : ""}`} onClick={() => select(c.id)} aria-current={c.id === activeId ? "true" : undefined}>
+          <Avatar name={c.title} id={c.other?.id} group={c.kind === "GROUP"} color={c.color} presence={pres} />
+          <span className="cx-item-text">
+            <span className="cx-item-top">
+              <b>{c.title}</b>
+              <time>{listTime(c.last_message?.created_at || c.last_message_at)}</time>
+            </span>
+            <span className="cx-item-bottom">
+              {typing.length ? (
+                <em className="cx-item-typing">{c.kind === "GROUP" ? `${typing.length === 1 ? people.find((p) => p.id === typing[0])?.name.split(" ")[0] || "Someone" : "Several people"} typing…` : "typing…"}</em>
+              ) : (
+                <span className="cx-item-preview">{c.last_message ? `${c.last_message.kind === "SYSTEM" ? "" : who}${c.last_message.preview}` : c.kind === "GROUP" ? `${c.member_count} people` : "Say hello 👋"}</span>
+              )}
+              {c.pinned && <PushpinFilled className="cx-item-pin" aria-label="Pinned" />}
+              {c.muted && <SoundOutlined className="cx-item-muted" aria-label="Muted" />}
+              {c.unread > 0 && <span className={`cx-count${c.muted ? " muted" : ""}`}>{c.unread > 99 ? "99+" : c.unread}</span>}
+            </span>
+          </span>
+        </button>
+      </li>
+    );
+  };
+
+  const searching = tab === "mine" && query.trim().length >= 2;
+  const visibleChats = (chats || []).filter((c) => !query.trim() || query.trim().length >= 2 || c.title.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <div className={`db-root cx-root${activeId ? " has-active" : ""}`}>
+      <div className="db-hero cx-hero">
+        <div className="db-hero-orb a" />
+        <div className="db-hero-orb b" />
+        <div className="db-hero-grid" />
+        <div className="db-hero-inner">
+          <div className="db-hero-left">
+            <div className="db-hero-eyebrow">
+              Chat & Meetings
+              <span className="db-hero-company">{company}</span>
+            </div>
+            <div className="db-hero-title">
+              <span className="db-hero-icon">
+                <MessageOutlined />
+              </span>
+              Chat
+              {stateChip}
+            </div>
+            <div className="db-hero-sub">Talk with your team live — one-to-one or in groups, with files, replies and reactions.</div>
+          </div>
+          <div className="db-hero-right">
+            <div className="db-hero-stats cx-hero-stats">
+              <div className="db-hero-stat">
+                <b>{totalUnread}</b>
+                <span>Unread</span>
+              </div>
+              <div className="db-hero-stat">
+                <b>{onlineCount}</b>
+                <span>Online now</span>
+              </div>
+              <div className="db-hero-stat">
+                <b>{(chats || []).filter((c) => c.kind === "GROUP").length}</b>
+                <span>Groups</span>
+              </div>
+            </div>
+            <div className="db-hero-btns">
+              <button type="button" className="db-btn glass" onClick={() => setNewChat({ open: true, mode: "group" })}>
+                <TeamOutlined /> New group
+              </button>
+              <button type="button" className="db-btn white" onClick={() => setNewChat({ open: true, mode: "person" })}>
+                <PlusOutlined /> New chat
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className={`cx-shell${activeId ? " has-active" : ""}`} ref={shellRef} style={shellHeight ? { height: shellHeight } : undefined}>
+        {/* ── Chats ── */}
+        <aside className="cx-list" aria-label="Your chats">
+          <div className="cx-list-head">
+            {canManage && (
+              <div className="cx-seg small" role="tablist" aria-label="Which chats">
+                <button type="button" role="tab" aria-selected={tab === "mine"} className={tab === "mine" ? "on" : undefined} onClick={() => setTab("mine")}>
+                  My chats
+                </button>
+                <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "on" : undefined} onClick={() => setTab("all")}>
+                  <EyeOutlined /> All chats
+                </button>
+              </div>
+            )}
+            <label className="cx-search">
+              <SearchOutlined />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tab === "all" ? "Search every chat by name or person" : "Search people, groups and messages"} aria-label="Search chats" />
+              {query && (
+                <button type="button" onClick={() => setQuery("")} aria-label="Clear search">
+                  <CloseCircleFilled />
+                </button>
+              )}
+            </label>
+          </div>
+
+          <div className="cx-list-body">
+            {tab === "all" ? (
+              adminChats === null ? (
+                <div className="cx-list-loading">
+                  <span className="cx-dots"><i /><i /><i /></span>
+                </div>
+              ) : (
+                <ul className="cx-items">
+                  <li className="cx-list-note">
+                    <EyeOutlined /> Every chat in {company}. You can read them; only people in a chat can write in it.
+                  </li>
+                  {adminChats.map((c) => (
+                    <li key={c.id}>
+                      <button type="button" className={`cx-item${c.id === activeId ? " active" : ""}`} onClick={() => select(c.id)}>
+                        <Avatar name={c.title} group={c.kind === "GROUP"} color={c.color} id={c.id} />
+                        <span className="cx-item-text">
+                          <span className="cx-item-top">
+                            <b>{c.title}</b>
+                            <time>{listTime(c.last_message_at)}</time>
+                          </span>
+                          <span className="cx-item-bottom">
+                            <span className="cx-item-preview">
+                              {c.kind === "GROUP" ? `${c.member_count} people · ` : ""}
+                              {c.messages} message{c.messages === 1 ? "" : "s"}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                  {!adminChats.length && <li className="cx-list-empty">No chats{query.trim() ? " match that search" : " yet"}.</li>}
+                </ul>
+              )
+            ) : searching ? (
+              <div className="cx-results">
+                {!results ? (
+                  <div className="cx-list-loading">
+                    <span className="cx-dots"><i /><i /><i /></span>
+                  </div>
+                ) : (
+                  <>
+                    {results.people.length > 0 && (
+                      <section>
+                        <h4>People</h4>
+                        <ul className="cx-items">
+                          {results.people.map((p) => (
+                            <li key={p.id}>
+                              <button type="button" className="cx-item" onClick={() => openDirectWith(p.id)}>
+                                <Avatar name={p.name} id={p.id} presence={live.presenceOf(p.id)} />
+                                <span className="cx-item-text">
+                                  <span className="cx-item-top">
+                                    <b>{p.name}</b>
+                                  </span>
+                                  <span className="cx-item-bottom">
+                                    <span className="cx-item-preview">{p.designation || PRESENCE_TEXT[live.presenceOf(p.id)]}</span>
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
+                    {results.conversations.length > 0 && (
+                      <section>
+                        <h4>Groups</h4>
+                        <ul className="cx-items">
+                          {results.conversations.map((g) => (
+                            <li key={g.id}>
+                              <button type="button" className="cx-item" onClick={() => (setQuery(""), select(g.id))}>
+                                <Avatar name={g.title} group color={g.color} />
+                                <span className="cx-item-text">
+                                  <span className="cx-item-top">
+                                    <b>{g.title}</b>
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
+                    <section>
+                      <h4>Messages</h4>
+                      <ul className="cx-items">
+                        {results.messages.map((r) => (
+                          <li key={r.id}>
+                            <button type="button" className="cx-item hit" onClick={() => select(r.conversation_id, r.id)}>
+                              <span className="cx-item-text">
+                                <span className="cx-item-top">
+                                  <b>{r.conversation_title}</b>
+                                  <time>{listTime(r.created_at)}</time>
+                                </span>
+                                <span className="cx-hit">
+                                  <em>{r.sender_name}:</em> {r.snippet}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                        {!results.messages.length && <li className="cx-list-empty">No messages match “{query.trim()}”.</li>}
+                      </ul>
+                    </section>
+                  </>
+                )}
+              </div>
+            ) : chats === null ? (
+              <div className="cx-list-loading">
+                {failed ? (
+                  <button type="button" className="cx-btn sm" onClick={loadChats}>
+                    <ReloadOutlined /> Try again
+                  </button>
+                ) : (
+                  <span className="cx-dots"><i /><i /><i /></span>
+                )}
+              </div>
+            ) : visibleChats.length ? (
+              <ul className="cx-items">{visibleChats.map(renderChatItem)}</ul>
+            ) : (
+              <div className="cx-list-empty big">
+                <MessageOutlined />
+                <b>No chats yet</b>
+                <span>Start one with a colleague, or make a group for your team.</span>
+                <button type="button" className="cx-btn primary sm" onClick={() => setNewChat({ open: true, mode: "person" })}>
+                  <PlusOutlined /> New chat
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="cx-list-foot">
+            {notifyPerm === "default" && (
+              <button type="button" className="cx-link" onClick={askPopups}>
+                <BellOutlined /> Turn on pop-ups for new messages
+              </button>
+            )}
+            <span className="cx-privacy" title="Your company's Admins can read chats, as for any work messaging.">
+              <LockOutlined /> Chats stay inside {company}. Admins can read them.
+            </span>
+          </div>
+        </aside>
+
+        {/* ── Conversation ── */}
+        <section
+          className={`cx-panel${dragging ? " dragging" : ""}`}
+          aria-label="Conversation"
+          onDragOver={(e) => {
+            if (!conv?.can.send || !e.dataTransfer?.types?.includes("Files")) return;
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragging(false);
+          }}
+          onDrop={(e) => {
+            if (!conv?.can.send) return;
+            e.preventDefault();
+            setDragging(false);
+            const files = Array.from(e.dataTransfer?.files || []);
+            if (files.length) setDropped(files);
+          }}
+        >
+          {!activeId ? (
+            <div className="cx-welcome">
+              <div className="cx-welcome-icon">
+                <MessageOutlined />
+              </div>
+              <h2>Pick a chat, or start a new one</h2>
+              <p>Message a colleague one-to-one, or make a group for a team, a branch or a project.</p>
+              <div className="cx-welcome-btns">
+                <button type="button" className="cx-btn primary" onClick={() => setNewChat({ open: true, mode: "person" })}>
+                  <PlusOutlined /> New chat
+                </button>
+                <button type="button" className="cx-btn" onClick={() => setNewChat({ open: true, mode: "group" })}>
+                  <TeamOutlined /> New group
+                </button>
+              </div>
+              <p className="cx-welcome-note">
+                <LockOutlined /> Only people in {company} can see these chats. Your company's Admins can read them.
+              </p>
+            </div>
+          ) : !conv || loadingConv ? (
+            <div className="cx-panel-loading">
+              <span className="cx-dots"><i /><i /><i /></span>
+            </div>
+          ) : (
+            <>
+              <header className="cx-head">
+                <button type="button" className="cx-icon-btn cx-back" onClick={() => select(null)} aria-label="Back to chats">
+                  <ArrowLeftOutlined />
+                </button>
+                <button type="button" className="cx-head-who" onClick={() => setInfoOpen(true)}>
+                  <Avatar name={conv.title} id={conv.other?.id} group={conv.kind === "GROUP"} color={conv.color} presence={conv.other ? live.presenceOf(conv.other.id) : null} />
+                  <span>
+                    <b>{conv.title}</b>
+                    <em>
+                      {typingNames.length
+                        ? `${typingNames.join(", ")} ${typingNames.length === 1 ? "is" : "are"} typing…`
+                        : conv.kind === "GROUP" || conv.as_admin
+                          ? `${conv.members.length} people · ${conv.members.slice(0, 4).map((m) => (m.is_me ? "You" : m.name.split(" ")[0])).join(", ")}${conv.members.length > 4 ? "…" : ""}`
+                          : conv.other
+                            ? !conv.other.active
+                              ? "Account switched off"
+                              : [PRESENCE_TEXT[live.presenceOf(conv.other.id)], conv.other.designation].filter(Boolean).join(" · ")
+                            : ""}
+                    </em>
+                  </span>
+                </button>
+                {conv.as_admin && (
+                  <span className="cx-admin-chip" title="You're not in this chat. As an Admin you can read it.">
+                    <EyeOutlined /> Reading as Admin
+                  </span>
+                )}
+                <button type="button" className="cx-icon-btn" onClick={() => setInfoOpen(true)} aria-label="Chat info">
+                  <InfoCircleOutlined />
+                </button>
+              </header>
+
+              <ChatThread
+                conv={conv}
+                me={me}
+                messages={messages}
+                hasOlder={hasOlder}
+                loadingOlder={loadingOlder}
+                onLoadOlder={loadOlder}
+                firstUnreadId={firstUnreadId}
+                highlightId={highlightId}
+                onReply={(m) => (setEditing(null), setReplyTo(m))}
+                onEdit={(m) => (setReplyTo(null), setEditing(m))}
+                onDelete={remove}
+                onReact={react}
+                onRetry={retry}
+                onDiscard={(m) => setMessages((cur) => cur.filter((x) => x !== m))}
+                onJumpTo={jumpTo}
+                onAtBottom={(b) => {
+                  atBottom.current = b;
+                  if (b) markRead();
+                }}
+                typingNames={typingNames}
+              />
+
+              {hasNewer && (
+                <button type="button" className="cx-latest" onClick={() => openConv(conv.id)}>
+                  You're looking at older messages — jump to the latest
+                </button>
+              )}
+
+              {conv.as_admin ? (
+                <div className="cx-readonly">
+                  <EyeOutlined /> You're reading this chat as an Admin. Only people in it can write here.
+                </div>
+              ) : !conv.can.send ? (
+                <div className="cx-readonly">{conv.other && !conv.other.active ? `${conv.other.name}'s account is switched off, so they can't get messages.` : "You can't write in this chat."}</div>
+              ) : (
+                <ChatComposer
+                  conv={conv}
+                  me={me}
+                  replyTo={replyTo}
+                  editing={editing}
+                  onCancelReply={() => setReplyTo(null)}
+                  onCancelEdit={() => setEditing(null)}
+                  onSend={send}
+                  onSaveEdit={saveEdit}
+                  incoming={dropped}
+                  onIncomingTaken={() => setDropped(null)}
+                  focusKey={focusKey}
+                />
+              )}
+              {dragging && <div className="cx-drop">Drop files to send them in this chat</div>}
+            </>
+          )}
+        </section>
+      </div>
+
+      <NewChatModal
+        open={newChat.open}
+        mode={newChat.mode}
+        people={people}
+        onClose={() => setNewChat((s) => ({ ...s, open: false }))}
+        onOpened={async (d) => {
+          setNewChat((s) => ({ ...s, open: false }));
+          await loadChats();
+          setTab("mine");
+          select(d.id);
+        }}
+      />
+      <ChatInfoDrawer
+        open={infoOpen}
+        conv={conv}
+        people={people}
+        onClose={() => setInfoOpen(false)}
+        onChanged={(d) => {
+          setConv(d);
+          loadChatsSoon();
+        }}
+        onLeft={(id) => {
+          setInfoOpen(false);
+          setChats((cur) => cur && cur.filter((c) => c.id !== id));
+          select(null);
+        }}
+        onMessage={(userId) => {
+          setInfoOpen(false);
+          openDirectWith(userId);
+        }}
+      />
+    </div>
+  );
+};
+
+export default ChatPage;
