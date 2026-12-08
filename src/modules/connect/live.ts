@@ -44,6 +44,8 @@ class ChatLive {
 
   state: LiveState = "starting";
   pollSeconds = 20;
+  /** Why the server has live updates off (shown on the badge). */
+  offReason: string | null = null;
   me: number | null = null;
   presence = new Map<number, Presence>();
   /** conversation id → (user id → until) */
@@ -139,6 +141,7 @@ class ChatLive {
     // Stopped (or stopped and started again) while we waited: that start connects itself.
     if (!this.running || gen !== this.gen || this.ws) return;
     this.pollSeconds = info?.poll_seconds || 20;
+    this.offReason = info?.live ? null : info?.reason || null;
     if (!info?.live) {
       // Live updates aren't set up on this server: the chat page polls instead.
       this.setState("polling");

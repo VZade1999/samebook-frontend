@@ -138,6 +138,8 @@ export interface UnreadInfo {
 export interface LiveInfo {
   live: { url: string; token: string; expires_in: number } | null;
   poll_seconds: number;
+  /** Why live updates are off on this server (set-up help), when they are. */
+  reason?: string | null;
 }
 
 /** A file picked for the next message: uploading, ready, or failed. */

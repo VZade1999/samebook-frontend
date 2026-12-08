@@ -518,7 +518,7 @@ const ChatPage: React.FC = () => {
         <i /> Live
       </span>
     ) : live.state === "polling" ? (
-      <span className="cx-live poll" title={`Live updates aren't switched on for this server yet — chats refresh every ${live.pollSeconds} seconds.`}>
+      <span className="cx-live poll" title={`Live updates are off on this server, so chats refresh every ${live.pollSeconds} seconds.${live.offReason ? ` Why: ${live.offReason}` : ""}`}>
         <ReloadOutlined /> Every {live.pollSeconds}s
       </span>
     ) : (
