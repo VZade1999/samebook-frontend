@@ -43,7 +43,7 @@ class ChatLive {
   private status: "online" | "away" = "online";
 
   state: LiveState = "starting";
-  pollSeconds = 20;
+  pollSeconds = 90;
   /** Why the server has live updates off (shown on the badge). */
   offReason: string | null = null;
   me: number | null = null;
@@ -140,7 +140,7 @@ class ChatLive {
     }
     // Stopped (or stopped and started again) while we waited: that start connects itself.
     if (!this.running || gen !== this.gen || this.ws) return;
-    this.pollSeconds = info?.poll_seconds || 20;
+    this.pollSeconds = info?.poll_seconds || 90;
     this.offReason = info?.live ? null : info?.reason || null;
     if (!info?.live) {
       // Live updates aren't set up on this server: the chat page polls instead.
@@ -192,8 +192,11 @@ class ChatLive {
   private scheduleRetry() {
     if (!this.running) return;
     this.setState(this.state === "polling" ? "polling" : "reconnecting");
-    const wait = [1000, 2000, 5000, 10000, 20000, 30000][Math.min(this.retry++, 5)];
+    // Back off patiently: each try asks the server (and its database) again.
+    // A hidden tab waits until it's shown again (onVisibility reconnects).
     if (this.retryTimer) window.clearTimeout(this.retryTimer);
+    if (document.hidden) return;
+    const wait = [2000, 5000, 15000, 30000, 60000, 120000, 300000][Math.min(this.retry++, 6)];
     this.retryTimer = window.setTimeout(() => this.connect(), wait + Math.round(Math.random() * 500));
   }
 

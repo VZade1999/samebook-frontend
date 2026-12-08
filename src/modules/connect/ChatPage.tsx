@@ -177,7 +177,9 @@ const ChatPage: React.FC = () => {
       }
       setLoadingConv(true);
       try {
-        const [detail, page] = await Promise.all([chatApi.conversation(id), chatApi.messages(id, around ? { around } : {})]);
+        // One after the other (not in parallel): fewer database connections on the server.
+        const detail = await chatApi.conversation(id);
+        const page = await chatApi.messages(id, around ? { around } : {});
         if (mine !== seq.current) return;
         const summary = chatsRef.current?.find((c) => c.id === id);
         const lastRead = summary?.last_read_message_id ?? detail.members.find((m) => m.is_me)?.last_read_message_id ?? 0;
@@ -370,9 +372,10 @@ const ChatPage: React.FC = () => {
     const id = conv.id;
     const lastReal = [...messages].reverse().find((m) => m.id > 0);
     try {
-      const [page, detail] = await Promise.all([chatApi.messages(id, lastReal ? { after: lastReal.id, limit: 100 } : {}), chatApi.conversation(id)]);
+      const page = await chatApi.messages(id, lastReal ? { after: lastReal.id, limit: 100 } : {});
       if (conv?.id !== id) return;
-      setConv(detail);
+      // Read ticks and members only when something new arrived.
+      if (page.messages.length) setConv(await chatApi.conversation(id));
       if (page.messages.length) setMessages((cur) => [...cur, ...page.messages.filter((m) => !cur.some((x) => x.id === m.id || (m.client_id && x.client_id === m.client_id)))]);
     } catch {
       // next round
@@ -382,7 +385,8 @@ const ChatPage: React.FC = () => {
   // No live connection (not set up, or reconnecting): refresh on a timer while visible.
   useEffect(() => {
     if (live.state === "live") return;
-    const every = Math.max(10, live.pollSeconds) * 1000;
+    // Slow on purpose: every refresh can cost a database connection.
+    const every = Math.max(60, live.pollSeconds) * 1000;
     const t = window.setInterval(() => {
       if (document.hidden) return;
       loadChats();
