@@ -69,6 +69,8 @@ export interface ChatDetail {
   can: { send: boolean; run_group: boolean; leave: boolean; delete_any: boolean };
   pinned: boolean;
   muted: boolean;
+  /** This chat belongs to a scheduled meeting. */
+  meeting_id?: number | null;
 }
 
 export interface ChatFile {
@@ -137,6 +139,9 @@ export interface CallMember {
   s: string;
   t: string;
   at: string;
+  /** A meeting guest (outside the company) and the name they typed. */
+  g?: 1;
+  n?: string;
 }
 
 export interface CallInfo {
@@ -311,6 +316,129 @@ export const apiError = (e: any, fallback: string): string => {
 };
 
 const d = <T,>(p: Promise<any>): Promise<T> => p.then((r) => r.data?.data as T);
+
+// ── meetings (step 4) ──────────────────────────────────────────────────────
+
+export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
+export type MeetingResponse = "pending" | "yes" | "maybe" | "no";
+
+/** One meeting (or one repeat of a series) on the calendar. */
+export interface MeetingItem {
+  key: string;
+  meeting_id: number;
+  title: string;
+  kind: "voice" | "video";
+  start: string;
+  end: string;
+  repeat_rule: Repeat;
+  organizer: { id: number; name: string };
+  my_response: MeetingResponse;
+  people: number;
+  conversation_id: number | null;
+  /** People in its call right now. */
+  live: number;
+}
+
+export interface MeetingAttendee {
+  user_id: number | null;
+  name: string;
+  email: string | null;
+  response: MeetingResponse;
+  outside: boolean;
+}
+
+export interface MeetingDetail {
+  id: number;
+  title: string;
+  agenda: string | null;
+  notes: string;
+  notes_by: string | null;
+  notes_at: string | null;
+  kind: "voice" | "video";
+  starts_at: string;
+  duration_min: number;
+  repeat_rule: Repeat;
+  repeat_until: string | null;
+  tz_offset: number;
+  remind_min: number;
+  organizer: { id: number; name: string };
+  conversation_id: number | null;
+  cancelled: boolean;
+  next_start: string | null;
+  attendees: MeetingAttendee[];
+  my_response: MeetingResponse | null;
+  guest_link: string | null;
+  waiting_guests: { id: number; name: string; since: string | null }[];
+  live: { call_id: number; count: number } | null;
+  can: { edit: boolean; notes: boolean; join: boolean };
+  /** After saving: whether the emails went out ("off" = email isn't set up). */
+  email?: "sent" | "off" | "failed" | "none";
+}
+
+export interface MeetingForm {
+  title: string;
+  agenda: string;
+  kind: "voice" | "video";
+  starts_at: string;
+  duration_min: number;
+  repeat_rule: Repeat;
+  repeat_until: string | null;
+  tz_offset: number;
+  remind_min: number;
+  user_ids: number[];
+  outside: { email: string; name?: string | null }[];
+  guests: boolean;
+}
+
+export const meetingApi = {
+  list: (from: Date, to: Date) => d<{ items: MeetingItem[] }>(api.get("/connect/meetings", { params: { from: from.toISOString(), to: to.toISOString() } })),
+  get: (id: number) => d<MeetingDetail>(api.get(`/connect/meetings/${id}`)),
+  create: (body: MeetingForm) => d<MeetingDetail>(api.post("/connect/meetings", body)),
+  update: (id: number, body: MeetingForm) => d<MeetingDetail>(api.patch(`/connect/meetings/${id}`, body)),
+  cancel: (id: number) => d<{ cancelled: true; email?: string }>(api.post(`/connect/meetings/${id}/cancel`)),
+  respond: (id: number, response: "yes" | "maybe" | "no") => d<MeetingDetail>(api.post(`/connect/meetings/${id}/respond`, { response })),
+  saveNotes: (id: number, notes: string) => d<{ notes: string; notes_by: string; notes_at: string }>(api.put(`/connect/meetings/${id}/notes`, { notes })),
+  guestLink: (id: number, action: "on" | "off" | "new") => d<{ guest_link: string | null }>(api.post(`/connect/meetings/${id}/guest-link`, { action })),
+  decide: (id: number, guestId: number, admit: boolean) => d<{ id: number; name: string; status: string }>(api.post(`/connect/meetings/${id}/guests/${guestId}`, { admit })),
+};
+
+/** Meeting guests have their own id range in calls (never clashes with a colleague). */
+export const GUEST_ID_BASE = 1_000_000_000;
+
+/** The join-link page (no SameBook login). */
+export interface GuestMeetingInfo {
+  title: string;
+  company: string;
+  organizer: string;
+  kind: "voice" | "video";
+  next_start: string | null;
+  duration_min: number;
+  tz_offset: number;
+  live: boolean;
+}
+
+export const guestApi = {
+  info: (token: string) => d<GuestMeetingInfo>(api.get(`/public/meet/${encodeURIComponent(token)}`)),
+  knock: (token: string, name: string) =>
+    d<{ secret: string; guest: { id: number; name: string; status: string }; live: LiveInfo["live"]; meeting: GuestMeetingInfo }>(api.post(`/public/meet/${encodeURIComponent(token)}/knock`, { name })),
+  status: (secret: string) => d<{ guest: { id: number; name: string; status: string }; live: LiveInfo["live"]; call_live: boolean }>(api.post("/public/meet-guest/status", { secret })),
+  join: (secret: string, device: string) => d<GroupCallEntry & { me?: number; title?: string }>(api.post("/public/meet-guest/join", { secret, device })),
+  leave: (secret: string, callId: number, device: string) => d<{ left: true }>(api.post("/public/meet-guest/leave", { secret, call_id: callId, device })),
+  leaveOnExit: (secret: string, callId: number, device: string) => {
+    try {
+      fetch(`${(api.defaults.baseURL || "/api").replace(/\/$/, "")}/public/meet-guest/leave`, {
+        method: "POST",
+        keepalive: true,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ secret, call_id: callId, device }),
+      }).catch(() => undefined);
+    } catch {
+      // the page is going anyway
+    }
+  },
+  pass: (secret: string, callId: number, device: string) => d<{ pass: string; expires_in: number }>(api.post("/public/meet-guest/pass", { secret, call_id: callId, device })),
+  media: <T,>(op: "push" | "pull" | "answer" | "close", body: Record<string, unknown>) => d<T>(api.post(`/public/meet-guest/media/${op}`, body)),
+};
 
 export const chatApi = {
   live: () => d<LiveInfo>(api.get("/connect/live")),

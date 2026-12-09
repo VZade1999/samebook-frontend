@@ -163,7 +163,42 @@ const myName = (): string => {
 
 const statusOf = (e: any) => Number(e?.response?.status || 0);
 
-class GroupCall {
+/**
+ * How the engine reaches our server and the live relay: as a signed-in
+ * colleague (the app), or as a meeting guest on the join-link page.
+ */
+export interface CallLink {
+  /** The app's own engine: rings for group calls, and keeps 1-to-1 calls out while busy. */
+  app: boolean;
+  me(): number;
+  name(): string;
+  liveReady(): boolean;
+  send(msg: unknown): boolean;
+  onLive(fn: (e: LiveEvent) => void): void;
+  join(callId: number, device: string): Promise<GroupCallEntry>;
+  leave(callId: number, device: string, reason?: "hangup" | "lost"): Promise<unknown>;
+  leaveOnExit(callId: number, device: string): void;
+  renewPass(callId: number, device: string): Promise<{ pass: string; expires_in: number }>;
+  media<T>(op: "push" | "pull" | "answer" | "close", body: Record<string, unknown>): Promise<T>;
+}
+
+const appLink: CallLink = {
+  app: true,
+  me: () => chatLive.me || 0,
+  name: myName,
+  liveReady: () => chatLive.state === "live",
+  send: (m) => chatLive.send(m),
+  onLive: (fn) => {
+    chatLive.on(fn);
+  },
+  join: (id, device) => chatApi.joinGroupCall(id, device),
+  leave: (id, device, reason) => chatApi.leaveGroupCall(id, device, reason),
+  leaveOnExit: (id, device) => chatApi.leaveGroupCallOnExit(id, device),
+  renewPass: (id, device) => chatApi.renewCallPass(id, device),
+  media: (op, body) => chatApi.media(op, body),
+};
+
+export class GroupCall {
   private view: GroupView = IDLE;
   private watchers = new Set<() => void>();
 
@@ -214,10 +249,10 @@ class GroupCall {
   /** Bumped by reset(): async work from an earlier call stops when it sees a different number. */
   private gen = 0;
 
-  constructor() {
-    chatLive.on((e) => this.onLive(e));
+  constructor(private readonly link: CallLink = appLink) {
+    link.onLive((e) => this.onLive(e));
     // A 1-to-1 call can't ring through while you're in a group call, and the other way round.
-    callStore.alsoBusy = () => this.busy;
+    if (link.app) callStore.alsoBusy = () => this.busy;
     if (typeof window !== "undefined") window.addEventListener("pagehide", this.onPageHide);
   }
 
@@ -266,7 +301,7 @@ class GroupCall {
 
   /** Joins a group call from its card in the chat. */
   join(callId: number, conversationId: number, title: string, kind: "voice" | "video", withVideo = kind === "video") {
-    return this.enter(() => chatApi.joinGroupCall(callId, DEVICE), { conversationId, title, kind }, withVideo);
+    return this.enter(() => this.link.join(callId, DEVICE), { conversationId, title, kind }, withVideo);
   }
 
   /** Joins the call that's ringing. */
@@ -282,11 +317,11 @@ class GroupCall {
   }
 
   private async enter(request: () => Promise<GroupCallEntry>, info: { conversationId: number; title: string; kind: "voice" | "video" }, video: boolean) {
-    if (this.busy || callStore.busy) throw new Error("You're already in a call.");
-    if (chatLive.state !== "live") throw new Error("Calls need the live connection. Wait for the green Live badge and try again.");
+    if (this.busy || (this.link.app && callStore.busy)) throw new Error("You're already in a call.");
+    if (!this.link.liveReady()) throw new Error("Calls need the live connection. Wait for the green Live badge and try again.");
     this.reset();
     const gen = this.gen;
-    this.me = chatLive.me || 0;
+    this.me = this.link.me();
     this.set({ ...IDLE, phase: "joining", conversationId: info.conversationId, title: info.title || "Group call", kind: info.kind, note: "Joining…" });
     try {
       await this.openMedia(video);
@@ -303,7 +338,7 @@ class GroupCall {
     }
     if (gen !== this.gen) {
       // Left while the request was on its way.
-      if (!entry.ended) chatApi.leaveGroupCall(entry.message.id, DEVICE).catch(() => undefined);
+      if (!entry.ended) this.link.leave(entry.message.id, DEVICE).catch(() => undefined);
       return;
     }
     if (entry.ended || !entry.pass || !entry.session_id) {
@@ -340,12 +375,12 @@ class GroupCall {
     this.finish(
       reason === "failed" ? "Couldn't connect to the call. Your network may block calls." : reason === "lost" ? "The connection was lost" : "You left the call",
     );
-    if (id) chatApi.leaveGroupCall(id, DEVICE, reason === "lost" ? "lost" : "hangup").catch(() => undefined);
+    if (id) this.link.leave(id, DEVICE, reason === "lost" ? "lost" : "hangup").catch(() => undefined);
   }
 
   private onPageHide = () => {
     const id = this.view.callId;
-    if (id && this.busy) chatApi.leaveGroupCallOnExit(id, DEVICE);
+    if (id && this.busy) this.link.leaveOnExit(id, DEVICE);
   };
 
   /** Closes everything; shows `note` for a moment (null = close at once). */
@@ -422,7 +457,7 @@ class GroupCall {
   /** A group call started: ring here unless you're busy, it's yours, or the chat is muted. */
   private ring(m: ChatMessage, title?: string | null) {
     const c = m.call;
-    if (!c || c.status !== "ongoing" || this.seen.has(m.id)) return;
+    if (!this.link.app || !c || c.status !== "ongoing" || this.seen.has(m.id)) return;
     this.seen.add(m.id);
     const me = chatLive.me;
     if (!me || m.sender?.id === me || (c.members || []).some((x) => x.u === me)) return;
@@ -468,7 +503,7 @@ class GroupCall {
     const members = c.members || [];
     if (phase === "ringing") {
       // Over, or I joined it on another device: stop ringing.
-      if (c.status !== "ongoing" || members.some((m) => m.u === chatLive.me)) this.reset();
+      if (c.status !== "ongoing" || members.some((m) => m.u === this.link.me())) this.reset();
       return;
     }
     if (!this.busy) return;
@@ -580,7 +615,7 @@ class GroupCall {
       k: "gstate" as const,
       from_device: DEVICE,
       s: this.session,
-      name: myName(),
+      name: this.link.name(),
       a: this.out.a ? this.outNames.a : null,
       v: this.out.v ? this.outNames.v : null,
       sc: this.out.s ? this.outNames.s : null,
@@ -588,7 +623,7 @@ class GroupCall {
       ...(want ? { want: true } : {}),
     };
     const to = only ? [only] : (this.call?.members || []).filter((m) => m.u !== this.me).map((m) => ({ u: m.u, d: m.d }));
-    for (const t of to) if (t.u && t.d) chatLive.send({ t: "signal", to: t.u, data: { ...base, to_device: t.d } });
+    for (const t of to) if (t.u && t.d) this.link.send({ t: "signal", to: t.u, data: { ...base, to_device: t.d } });
   }
 
   // ── the connection to the meeting server ───────────────────────────────
@@ -603,12 +638,12 @@ class GroupCall {
   private async media<T>(op: "push" | "pull" | "answer" | "close", body: Record<string, unknown>): Promise<T> {
     await this.freshPass();
     try {
-      return await chatApi.media<T>(op, { ...body, pass: this.pass });
+      return await this.link.media<T>(op, { ...body, pass: this.pass });
     } catch (e) {
       if (statusOf(e) !== 419) throw e;
       this.passUntil = 0;
       await this.freshPass();
-      return chatApi.media<T>(op, { ...body, pass: this.pass });
+      return this.link.media<T>(op, { ...body, pass: this.pass });
     }
   }
 
@@ -617,7 +652,7 @@ class GroupCall {
     const id = this.view.callId;
     if (!id) throw new Error("Not in a call");
     try {
-      const r = await chatApi.renewCallPass(id, DEVICE);
+      const r = await this.link.renewPass(id, DEVICE);
       this.pass = r.pass;
       this.passUntil = Date.now() + r.expires_in * 1000;
     } catch (e) {
@@ -734,7 +769,7 @@ class GroupCall {
     this.set({ reconnecting: true });
     this.closeConnection();
     try {
-      const entry = await chatApi.joinGroupCall(id, DEVICE);
+      const entry = await this.link.join(id, DEVICE);
       if (gen !== this.gen) return;
       if (entry.ended || !entry.pass) {
         this.finish("The call has ended");
@@ -912,7 +947,7 @@ class GroupCall {
       {
         id: this.me,
         name: "You",
-        fullName: myName(),
+        fullName: this.link.name(),
         me: true,
         video: this.camStream,
         screen: this.screenStream,
@@ -929,7 +964,7 @@ class GroupCall {
       const r = this.remotes.get(m.u);
       if (!r) continue;
       const st = r.state && r.state.s === r.s ? r.state : null;
-      const name = st?.name || this.names.get(m.u) || "Colleague";
+      const name = m.g ? `${m.n || st?.name || "Guest"} (guest)` : st?.name || this.names.get(m.u) || "Colleague";
       tiles.push({
         id: m.u,
         name,

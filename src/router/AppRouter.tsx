@@ -1,9 +1,12 @@
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
-import React, { useEffect } from "react";
+import React, { Suspense, lazy, useEffect } from "react";
 import PublicRoutes from "./PublicRoutes";
 import PrivateRoutes from "./PrivateRoutes";
 import LandingPage from "../pages/Landing";
 import { useSelector } from "react-redux";
+
+// A meeting's guest link: people outside the company, no login.
+const GuestMeetPage = lazy(() => import("../modules/connect/meetings/GuestMeetPage"));
 
 const AppRouter = () => {
   const authDetails = useSelector((state: any) => state.authn);
@@ -24,6 +27,16 @@ const AppRouter = () => {
     <Routes>
       {/* Public marketing page — no auth required */}
       <Route path="/" element={<LandingPage />} />
+
+      {/* Meeting guest link — works signed in or not */}
+      <Route
+        path="/meet/:token"
+        element={
+          <Suspense fallback={null}>
+            <GuestMeetPage />
+          </Suspense>
+        }
+      />
 
       {/* Public Routes (login, etc.) */}
       <Route path="/*" element={<PublicRoutes />} />

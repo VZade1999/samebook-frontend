@@ -3,6 +3,7 @@ import { Modal, Tooltip, message as toast } from "antd";
 import {
   ArrowLeftOutlined,
   BellOutlined,
+  CalendarOutlined,
   CloseCircleFilled,
   EyeOutlined,
   InfoCircleOutlined,
@@ -18,7 +19,7 @@ import {
   TeamOutlined,
   WifiOutlined,
 } from "@ant-design/icons";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import "@/modules/dashboard/styles/dashboard.scss";
 import { useAccess } from "@/permissions/useAccess";
 import { useModules } from "@/session/useModules";
@@ -499,6 +500,7 @@ const ChatPage: React.FC = () => {
 
   // ── calls (1-to-1, and group calls in groups) ─────────────────────────────
   const gcall = useGroupCall();
+  const navigate = useNavigate();
   const canCall = !!conv && !conv.as_admin && conv.can.send && (conv.kind === "DIRECT" ? !!conv.other : !!callCfg?.group);
   /** Why calling isn't possible right now (shown on the buttons), or null. */
   const callBlocked: string | null = !callCfg
@@ -988,6 +990,34 @@ const ChatPage: React.FC = () => {
                       </button>
                     </Tooltip>
                   </>
+                )}
+                {conv.meeting_id ? (
+                  <Tooltip title="Meeting details — time, notes, guest link">
+                    <button type="button" className="cx-icon-btn" onClick={() => navigate(`/app/meetings?m=${conv.meeting_id}`)} aria-label="Meeting details">
+                      <CalendarOutlined />
+                    </button>
+                  </Tooltip>
+                ) : (
+                  conv.kind === "GROUP" &&
+                  !conv.as_admin && (
+                    <Tooltip title="Schedule a meeting with this group">
+                      <button
+                        type="button"
+                        className="cx-icon-btn cx-call-btn"
+                        onClick={() =>
+                          navigate(
+                            `/app/meetings?new=1&with=${conv.members
+                              .filter((m) => !m.is_me)
+                              .map((m) => m.user_id)
+                              .join(",")}&title=${encodeURIComponent(conv.title)}`,
+                          )
+                        }
+                        aria-label="Schedule a meeting with this group"
+                      >
+                        <CalendarOutlined />
+                      </button>
+                    </Tooltip>
+                  )
                 )}
                 <button type="button" className="cx-icon-btn" onClick={() => setInfoOpen(true)} aria-label="Chat info">
                   <InfoCircleOutlined />

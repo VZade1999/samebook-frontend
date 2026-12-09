@@ -21,6 +21,12 @@ export type LiveEvent =
   | { t: "conv.update"; conversation_id: number }
   | { t: "conv.removed"; conversation_id: number }
   | { t: "signal"; from: number; data: unknown }
+  | { t: "meeting.update"; meeting_id: number }
+  | { t: "meeting.notes"; meeting_id: number; notes: string; notes_by: string; notes_at: string; by: number }
+  | { t: "meeting.knock"; meeting_id: number; title: string; conversation_id: number | null; guest: { id: number; name: string } }
+  | { t: "meeting.guest"; meeting_id: number; guest: { id: number; name: string; status: string }; by: string }
+  | { t: "meeting.soon"; meeting_id: number; title: string; kind: "voice" | "video"; start: string; minutes: number; conversation_id: number | null }
+  | { t: "guest.decision"; meeting_id: number; status: string; by: string }
   | { t: "pong" };
 
 type Listener = (e: LiveEvent) => void;

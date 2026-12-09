@@ -1,14 +1,16 @@
 import React, { lazy, useEffect, useRef } from "react";
 import { Badge, notification } from "antd";
-import { MessageOutlined } from "@ant-design/icons";
+import { CalendarOutlined, MessageOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { FeatureManifest } from "@/features/types";
 import { messagePreview } from "./api";
 import CallOverlay from "./calls/CallOverlay";
 import { myUserId } from "./ChatBits";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
+import MeetingsGlobal from "./meetings/MeetingsGlobal";
 
 const ChatPage = lazy(() => import("./ChatPage"));
+const MeetingsPage = lazy(() => import("./meetings/MeetingsPage"));
 
 
 /** Sidebar label with the unread count. */
@@ -134,21 +136,33 @@ const ChatGlobal: React.FC = () => {
     });
   });
 
-  // Calls show over any page: ringing, the call screen, or the mini bar.
-  return <CallOverlay />;
+  // Calls show over any page: ringing, the call screen, or the mini bar;
+  // and meeting pop-ups (starting soon, a guest waiting to be let in).
+  return (
+    <>
+      <CallOverlay />
+      <MeetingsGlobal />
+    </>
+  );
 };
 
 /**
- * Chat & Meetings (the add-on "connect"): chat, records in chat, and 1-to-1
- * voice and video calls. Group calls and meetings join it next.
+ * Chat & Meetings (the add-on "connect"): chat, records in chat, 1-to-1 and
+ * group calls, and scheduled meetings (with guests from outside).
  */
 const connectFeature: FeatureManifest = {
   key: "connect",
   module: "connect",
   name: "Chat & Meetings",
   // Everyone in the company (no permission needed); the add-on switch decides.
-  routes: [{ path: "/chat", element: <ChatPage /> }],
-  sidebar: [{ key: "/app/chat", label: <ChatLabel />, icon: <MessageOutlined /> }],
+  routes: [
+    { path: "/chat", element: <ChatPage /> },
+    { path: "/meetings", element: <MeetingsPage /> },
+  ],
+  sidebar: [
+    { key: "/app/chat", label: <ChatLabel />, icon: <MessageOutlined /> },
+    { key: "/app/meetings", label: "Meetings", icon: <CalendarOutlined /> },
+  ],
   globals: [ChatGlobal],
 };
 
