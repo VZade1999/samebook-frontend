@@ -163,7 +163,7 @@ const LOOK: Record<string, ModuleLook> = {
     openPath: "/app/chat",
     features: [
       "1-to-1 chats and groups, live",
-      "Voice and video calls with screen sharing",
+      "Voice and video calls with screen sharing — one-to-one or the whole group (up to 12)",
       "Files and photos up to 25 MB",
       "Who's online, typing and read ticks",
       "@mentions, replies, reactions and search",

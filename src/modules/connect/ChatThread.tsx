@@ -56,8 +56,12 @@ interface Props {
   typingNames: string[];
   /** Offered when this person may create tasks. */
   onMakeTask?: (m: ChatMessage) => void;
-  /** 1-to-1 chats: call the other person again from a call in the history. */
+  /** Call again from a call in the history (1-to-1: the other person; group: the group). */
   onCallBack?: (kind: "voice" | "video") => void;
+  /** Groups: join the call that's going on (from its card). */
+  onJoinCall?: (m: ChatMessage) => void;
+  /** The group call you're in (its card says so instead of "Join"). */
+  inCallId?: number | null;
 }
 
 const ChatThread: React.FC<Props> = ({
@@ -80,6 +84,8 @@ const ChatThread: React.FC<Props> = ({
   typingNames,
   onMakeTask,
   onCallBack,
+  onJoinCall,
+  inCallId,
 }) => {
   const box = useRef<HTMLDivElement>(null);
   const [actionsFor, setActionsFor] = useState<number | null>(null);
@@ -241,6 +247,11 @@ const ChatThread: React.FC<Props> = ({
               {onCallBack && over && (
                 <button type="button" className="cx-callback" onClick={() => onCallBack(callKind)}>
                   {w.missed ? "Call back" : "Call again"}
+                </button>
+              )}
+              {onJoinCall && !over && m.call.mode === "sfu" && (
+                <button type="button" className={`cx-callback join${inCallId === m.id ? " in" : ""}`} onClick={() => onJoinCall(m)}>
+                  {inCallId === m.id ? "In call" : "Join"}
                 </button>
               )}
             </div>

@@ -43,6 +43,7 @@ import ChatComposer, { type Outgoing } from "./ChatComposer";
 import { ChatInfoDrawer, NewChatModal } from "./ChatDialogs";
 import { useRecordTypes } from "./ChatRecords";
 import { callStore, useCall } from "./calls/callStore";
+import { groupCall, useGroupCall } from "./calls/groupCall";
 import ChatThread from "./ChatThread";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
 import "./chat.scss";
@@ -496,8 +497,9 @@ const ChatPage: React.FC = () => {
     deliver(pending, o);
   };
 
-  // ── calls (1-to-1) ───────────────────────────────────────────────────────
-  const canCall = !!conv && conv.kind === "DIRECT" && !conv.as_admin && conv.can.send && !!conv.other;
+  // ── calls (1-to-1, and group calls in groups) ─────────────────────────────
+  const gcall = useGroupCall();
+  const canCall = !!conv && !conv.as_admin && conv.can.send && (conv.kind === "DIRECT" ? !!conv.other : !!callCfg?.group);
   /** Why calling isn't possible right now (shown on the buttons), or null. */
   const callBlocked: string | null = !callCfg
     ? "Checking calls…"
@@ -505,12 +507,39 @@ const ChatPage: React.FC = () => {
       ? callCfg.reason || "Calls aren't switched on for this server yet"
       : live.state !== "live"
         ? "Calls need the live connection — wait for the green Live badge"
-        : call.phase !== "idle"
+        : call.phase !== "idle" || gcall.phase === "joining" || gcall.phase === "active"
           ? "You're already in a call"
           : null;
+  /** The group call going on in this chat, if its card is among the loaded messages. */
+  const liveGroupCall = useMemo(() => {
+    if (conv?.kind !== "GROUP") return null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.kind === "CALL" && m.call?.mode === "sfu") return m.call.status === "ongoing" ? m : null;
+    }
+    return null;
+  }, [messages, conv?.kind]);
+  const inLiveCall = !!liveGroupCall && gcall.callId === liveGroupCall.id && (gcall.phase === "joining" || gcall.phase === "active");
+  /** Names for the call tiles (people who join before saying hello still get theirs). */
+  const rememberPeople = () => conv && groupCall.remember(conv.members.map((m) => ({ id: m.user_id, name: m.name })));
   const startCall = (kind: "voice" | "video") => {
-    if (!conv?.other) return;
+    if (!conv) return;
+    if (conv.kind === "GROUP") {
+      rememberPeople();
+      groupCall.start(conv.id, conv.title, kind).catch((e) => toast.error(e?.message || "Couldn't start the call"));
+      return;
+    }
+    if (!conv.other) return;
     callStore.start(conv.id, { id: conv.other.id, name: conv.other.name }, kind).catch((e) => toast.error(e?.message || "Couldn't start the call"));
+  };
+  const joinCall = (m: ChatMessage) => {
+    if (!conv || !m.call) return;
+    if (inLiveCall && gcall.callId === m.id) {
+      groupCall.setMinimized(false);
+      return;
+    }
+    rememberPeople();
+    groupCall.join(m.id, conv.id, conv.title, m.call.kind).catch((e) => toast.error(e?.message || "Couldn't join the call"));
   };
 
   // ── make a task from a message ───────────────────────────────────────────
@@ -664,7 +693,7 @@ const ChatPage: React.FC = () => {
               Chat
               {stateChip}
             </div>
-            <div className="db-hero-sub">Talk with your team live — one-to-one or in groups, with files, replies and reactions. Call anyone with the phone or video button.</div>
+            <div className="db-hero-sub">Talk with your team live — one-to-one or in groups, with files, replies and reactions. Call anyone — or the whole group — with the phone or video button.</div>
           </div>
           <div className="db-hero-right">
             <div className="db-hero-stats cx-hero-stats">
@@ -931,7 +960,22 @@ const ChatPage: React.FC = () => {
                     <EyeOutlined /> Reading as Admin
                   </span>
                 )}
-                {canCall && (
+                {canCall && liveGroupCall && (
+                  <Tooltip title={inLiveCall ? "Open the call" : callBlocked || "Join the call going on in this group"}>
+                    <button
+                      type="button"
+                      className="cx-join-btn"
+                      onClick={() => joinCall(liveGroupCall)}
+                      disabled={!inLiveCall && !!callBlocked}
+                      aria-label={inLiveCall ? "Open the call" : `Join the call in ${conv.title}`}
+                    >
+                      {liveGroupCall.call?.kind === "video" ? <VideoCameraOutlined /> : <PhoneOutlined />}
+                      <span>{inLiveCall ? "In call" : "Join"}</span>
+                      <em>{(liveGroupCall.call?.members || []).length}</em>
+                    </button>
+                  </Tooltip>
+                )}
+                {canCall && !liveGroupCall && (
                   <>
                     <Tooltip title={callBlocked || "Voice call"}>
                       <button type="button" className="cx-icon-btn cx-call-btn" onClick={() => startCall("voice")} disabled={!!callBlocked} aria-label={`Voice call ${conv.title}`}>
@@ -973,6 +1017,8 @@ const ChatPage: React.FC = () => {
                 typingNames={typingNames}
                 onMakeTask={canMakeTask ? setTaskFor : undefined}
                 onCallBack={canCall && !callBlocked ? startCall : undefined}
+                onJoinCall={canCall ? joinCall : undefined}
+                inCallId={inLiveCall ? gcall.callId : null}
               />
 
               {hasNewer && (

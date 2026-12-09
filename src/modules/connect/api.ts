@@ -130,9 +130,19 @@ export interface RecordCard {
 export const refKey = (r: { type: string; id: number }) => `${r.type}:${r.id}`;
 
 /** A call, saved on a chat message of kind CALL (its state as it stands now). */
+/** Someone in a group call: user, tab, meeting-server session, ticket, joined at. */
+export interface CallMember {
+  u: number;
+  d: string;
+  s: string;
+  t: string;
+  at: string;
+}
+
 export interface CallInfo {
   kind: "voice" | "video";
-  mode: "p2p";
+  /** p2p = 1-to-1; sfu = group call through the meeting server. */
+  mode: "p2p" | "sfu";
   status: "ringing" | "ongoing" | "ended" | "missed" | "declined" | "cancelled" | "failed";
   by: number;
   started_at: string;
@@ -142,6 +152,10 @@ export interface CallInfo {
   duration?: number | null;
   reason?: string | null;
   devices?: { caller?: string | null; callee?: string | null };
+  /** Group calls: who is in it now; everyone who joined; the most at once. */
+  members?: CallMember[];
+  joined?: number[];
+  peak?: number;
 }
 
 export interface CallConfig {
@@ -149,6 +163,20 @@ export interface CallConfig {
   relay: boolean;
   ring_seconds: number;
   reason?: string;
+  /** Group calls are set up on this server. */
+  group?: boolean;
+  group_max?: number;
+  group_ring_seconds?: number;
+}
+
+/** What joining (or starting) a group call gives back. */
+export interface GroupCallEntry {
+  ended: boolean;
+  message: ChatMessage;
+  session_id?: string;
+  pass?: string;
+  expires_in?: number;
+  ice_servers?: IceServer[];
 }
 
 export interface IceServer {
@@ -174,6 +202,15 @@ export const callWords = (c: CallInfo, me: number | null): { title: string; sub:
   const icon = video ? "📹" : "📞";
   const mine = me != null && Number(me) === Number(c.by);
   const say = (title: string, sub: string, line: string, missed = false) => ({ title, sub, line: `${icon} ${line}`, missed });
+  if (c.mode === "sfu") {
+    if (c.status === "ongoing") {
+      const n = (c.members || []).length;
+      return say(Kind, `${n} in call`, `${Kind} · ${n} in call`);
+    }
+    const joined = (c.joined || []).length;
+    const time = c.duration != null ? durationText(c.duration) : "Ended";
+    return say(Kind, joined > 1 ? `${time} · ${joined} joined` : time, `${Kind}${c.duration != null ? ` · ${durationText(c.duration)}` : ""}`);
+  }
   switch (c.status) {
     case "ringing":
       return mine ? say("Calling…", Kind, "Calling…") : say(`Incoming ${what}`, "Ringing", `Incoming ${what}`);
@@ -330,6 +367,29 @@ export const chatApi = {
       // the page is going anyway
     }
   },
+  // group calls
+  startGroupCall: (conversationId: number, kind: "voice" | "video", device: string) =>
+    d<GroupCallEntry>(api.post(`/connect/conversations/${conversationId}/group-calls`, { kind, device })),
+  joinGroupCall: (messageId: number, device: string) => d<GroupCallEntry>(api.post(`/connect/calls/${messageId}/join`, { device })),
+  leaveGroupCall: (messageId: number, device: string, reason?: "hangup" | "lost") =>
+    d<{ message: ChatMessage }>(api.post(`/connect/calls/${messageId}/leave`, { device, ...(reason ? { reason } : {}) })),
+  /** Leaves while the page is closing (the request outlives the page). */
+  leaveGroupCallOnExit: (messageId: number, device: string) => {
+    try {
+      fetch(`${(api.defaults.baseURL || "/api").replace(/\/$/, "")}/connect/calls/${messageId}/leave`, {
+        method: "POST",
+        keepalive: true,
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ device }),
+      }).catch(() => undefined);
+    } catch {
+      // the page is going anyway
+    }
+  },
+  renewCallPass: (messageId: number, device: string) => d<{ pass: string; expires_in: number }>(api.post(`/connect/calls/${messageId}/pass`, { device })),
+  /** The meeting server's set-up steps (push / pull / answer / close), passed on by our server. */
+  media: <T,>(op: "push" | "pull" | "answer" | "close", body: Record<string, unknown>) => d<T>(api.post(`/connect/media/${op}`, body)),
   remove: (messageId: number) => d<{ id: number; deleted: true }>(api.delete(`/connect/messages/${messageId}`)),
   react: (messageId: number, emoji: string) => d<{ message_id: number; reactions: ChatReaction[] }>(api.post(`/connect/messages/${messageId}/reactions`, { emoji })),
   search: (q: string) => d<SearchResults>(api.get("/connect/search", { params: { q } })),

@@ -8,7 +8,7 @@
 // ready); the caller replies. Reconnecting (ICE restart) is also driven by
 // the answering side.
 import { useSyncExternalStore } from "react";
-import { type CallInfo, type ChatMessage, type IceServer, apiError, chatApi, clientId } from "../api";
+import { type CallConfig, type CallInfo, type ChatMessage, type IceServer, apiError, chatApi, clientId } from "../api";
 import { type LiveEvent, chatLive } from "../live";
 import { ringback, ringtone } from "./tones";
 
@@ -126,7 +126,9 @@ class CallStore {
   private reconnectSince: number | null = null;
   /** Calls this tab already rang for / declined, so a repeat event doesn't ring again. */
   private seen = new Set<number>();
-  config: { available: boolean; relay: boolean; reason?: string } | null = null;
+  config: CallConfig | null = null;
+  /** Busy elsewhere (in a group call): set by the group-call engine. */
+  alsoBusy: () => boolean = () => false;
 
   constructor() {
     chatLive.on((e) => this.onLive(e));
@@ -157,7 +159,7 @@ class CallStore {
     try {
       this.config = await chatApi.callConfig();
     } catch {
-      this.config = { available: false, relay: false, reason: "Couldn't check calls" };
+      this.config = { available: false, relay: false, ring_seconds: RING_SECONDS, reason: "Couldn't check calls" };
     }
     this.set({});
     return this.config;
@@ -175,7 +177,7 @@ class CallStore {
   // ── starting a call ─────────────────────────────────────────────────────
   /** Rings the other person of a 1-to-1 chat. Throws a message to show if it can't. */
   async start(conversationId: number, peer: Peer, kind: "voice" | "video") {
-    if (this.busy) throw new Error("You're already in a call.");
+    if (this.busy || this.alsoBusy()) throw new Error("You're already in a call.");
     if (chatLive.state !== "live") throw new Error("Calls need the live connection. Wait for the green Live badge and try again.");
     this.reset();
     this.set({ ...IDLE, phase: "outgoing", conversationId, peer, kind, iAmCaller: true, note: "Starting…" });
@@ -211,7 +213,7 @@ class CallStore {
     const c = m.call;
     if (!c || c.status !== "ringing" || !m.sender || this.seen.has(m.id)) return;
     this.seen.add(m.id);
-    if (this.busy) {
+    if (this.busy || this.alsoBusy()) {
       // Already on a call here: tell the caller we're busy.
       chatApi.declineCall(m.id, true).catch(() => undefined);
       return;
