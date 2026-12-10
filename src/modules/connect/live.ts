@@ -213,8 +213,13 @@ class ChatLive {
     }
   };
 
-  /** Away when the tab has been hidden for 2 minutes; back online when it shows. */
+  /**
+   * Away when the tab has been hidden for 2 minutes; back online when it shows.
+   * "On screen or not" goes at once: when hidden, new messages and calls also
+   * come as phone notifications (the phone may freeze this page).
+   */
   private onVisibility = () => {
+    this.send({ t: "screen", v: !document.hidden });
     if (document.hidden) {
       if (this.awayTimer) window.clearTimeout(this.awayTimer);
       this.awayTimer = window.setTimeout(() => this.setStatus("away"), AWAY_AFTER_MS);

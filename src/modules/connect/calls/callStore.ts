@@ -11,6 +11,7 @@ import { useSyncExternalStore } from "react";
 import { type CallConfig, type CallInfo, type ChatMessage, type IceServer, apiError, chatApi, clientId } from "../api";
 import { type LiveEvent, chatLive } from "../live";
 import { ringback, ringtone } from "./tones";
+import { pushOnHere } from "../push";
 
 /** This tab's id, so the call set-up reaches the one tab that took the call. */
 export const DEVICE = clientId().slice(0, 40);
@@ -230,7 +231,8 @@ class CallStore {
     });
     this.peerDevice = c.devices?.caller || null;
     this.stopTone = ringtone();
-    if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    // With phone notifications on here, the service worker shows it instead.
+    if (document.hidden && !pushOnHere() && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         this.notice = new Notification(`${m.sender.name} is calling`, { body: c.kind === "video" ? "Video call — open SameBook to answer" : "Voice call — open SameBook to answer", tag: `samebook-call-${m.id}`, requireInteraction: true });
         this.notice.onclick = () => window.focus();

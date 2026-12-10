@@ -31,6 +31,7 @@ import { useSalesFlow } from "@/modules/companies/salesFlow/salesFlow";
 import { SalesFlowPrompt } from "@/modules/companies/salesFlow/SalesFlowPicker";
 import PurchasesCard, { useShowsPurchases } from "@/modules/purchases/DashboardCard";
 import AccountsCard from "@/modules/accounts/DashboardCard";
+import ConnectCard, { useShowsConnect } from "@/modules/connect/DashboardCard";
 import { useShowsLedger } from "@/modules/accounts/useShowsLedger";
 import { dashboardService, overviewKey } from "../../services/dashboardService";
 import { forgetOverview, rememberOverview } from "../../redux/dashboardSlice";
@@ -110,6 +111,7 @@ const DashboardPage: React.FC = () => {
   const dispatch = useDispatch();
   const showsPurchases = useShowsPurchases();
   const showsAccounts = useShowsLedger();
+  const showsConnect = useShowsConnect();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const today = useMemo(() => dayjs().startOf("day"), []);
@@ -229,7 +231,7 @@ const DashboardPage: React.FC = () => {
 
   const nothingVisible =
     !data.access.invoices && !data.access.quotations && !data.access.challans && !data.access.customers &&
-    !data.access.products && !data.access.tasks && !data.access.attendance && !data.access.drive;
+    !data.access.products && !data.access.tasks && !data.access.attendance && !data.access.drive && !showsConnect;
 
   // ── trend data for the active tab ─────────────────────────────────────────
   const trend = (() => {
@@ -776,6 +778,8 @@ const DashboardPage: React.FC = () => {
             <Row spans={[12]}>{[showsPurchases ? <PurchasesCard key="pu" /> : null]}</Row>
             {/* Accounts (add-on): cash & bank, you'll get, you owe, profit this FY. */}
             <Row spans={[12]}>{[showsAccounts ? <AccountsCard key="ac" /> : null]}</Row>
+            {/* Chat & Meetings (add-on): unread messages, today's meetings, Join. */}
+            <Row spans={[12]}>{[showsConnect ? <ConnectCard key="cn" /> : null]}</Row>
             {addOns.some(Boolean) && (
               <>
                 <div className="db-section-head">Workspace</div>

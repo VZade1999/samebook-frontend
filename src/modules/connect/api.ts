@@ -390,6 +390,42 @@ export interface MeetingForm {
   guests: boolean;
 }
 
+// ── Settings (step 5) ─────────────────────────────────────────────────────
+
+export type WhoMay = "everyone" | "roles";
+export interface ConnectSettings {
+  groups_by: WhoMay;
+  group_role_ids: number[];
+  meetings_by: WhoMay;
+  meeting_role_ids: number[];
+}
+/** What I may do; Admins (manage) also get the settings and the company's roles. */
+export interface ConnectAccess {
+  can: { groups: boolean; meetings: boolean };
+  manage: boolean;
+  settings?: ConnectSettings;
+  roles?: { id: number; name: string }[];
+}
+
+/** Phone notifications: is it set up on the server, and my phones / computers with it on. */
+export interface PushStatus {
+  enabled: boolean;
+  key: string | null;
+  devices: { id: number; device: string; since: string | null; last_used: string | null }[];
+}
+
+export const pushApi = {
+  status: () => d<PushStatus>(api.get("/connect/push")),
+  on: (subscription: PushSubscriptionJSON) => d<PushStatus>(api.post("/connect/push", { subscription })),
+  off: (body: { endpoint?: string; id?: number }) => d<PushStatus>(api.post("/connect/push/remove", body)),
+  test: () => d<{ sent: number; failed: number }>(api.post("/connect/push/test")),
+};
+
+export const settingsApi = {
+  get: () => d<ConnectAccess>(api.get("/connect/settings")),
+  save: (body: Partial<ConnectSettings>) => d<ConnectAccess>(api.put("/connect/settings", body)),
+};
+
 export const meetingApi = {
   list: (from: Date, to: Date) => d<{ items: MeetingItem[] }>(api.get("/connect/meetings", { params: { from: from.toISOString(), to: to.toISOString() } })),
   get: (id: number) => d<MeetingDetail>(api.get(`/connect/meetings/${id}`)),

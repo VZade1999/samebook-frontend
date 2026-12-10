@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 import { apiError, chatApi, meetingApi } from "../api";
 import { useGroupCall } from "../calls/groupCall";
 import { useLiveEvent } from "../live";
+import { pushOnHere } from "../push";
 import { joinMeeting } from "./MeetingDrawer";
 import { timeText } from "./time";
 
@@ -54,7 +55,8 @@ const MeetingsGlobal: React.FC = () => {
     if (e.t === "meeting.soon") {
       const key = `mt-soon-${e.meeting_id}`;
       const title = e.minutes > 1 ? `"${e.title}" starts in ${e.minutes} minutes` : `"${e.title}" is starting`;
-      if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      // With phone notifications on here, the service worker shows it instead.
+      if (document.hidden && !pushOnHere() && typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
           const n = new Notification(title, { body: `At ${timeText(e.start)} — open SameBook to join`, tag: key });
           n.onclick = () => window.focus();

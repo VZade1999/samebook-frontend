@@ -11,6 +11,7 @@ import {
   PlusOutlined,
   RightOutlined,
   ScheduleOutlined,
+  SettingOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UnorderedListOutlined,
@@ -26,6 +27,8 @@ import { useGroupCall } from "../calls/groupCall";
 import { useLiveEvent } from "../live";
 import MeetingDrawer, { joinMeeting } from "./MeetingDrawer";
 import MeetingFormModal from "./MeetingFormModal";
+import ConnectSettingsModal from "../ConnectSettingsModal";
+import { useConnectAccess } from "../settingsStore";
 import { HOUR_PX, dayText, lanes, mondayOf, spanText, timeText, untilText } from "./time";
 import "./meetings.scss";
 
@@ -74,6 +77,8 @@ const MeetingsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const { canMeetings, manage: managesChat } = useConnectAccess();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [form, setForm] = useState<{ open: boolean; meeting: MeetingDetail | null; at: Dayjs | null; people?: number[]; title?: string }>({ open: false, meeting: null, at: null });
   const openId = Number(params.get("m")) || null;
   const company = useMemo(() => companyName(), []);
@@ -178,6 +183,7 @@ const MeetingsPage: React.FC = () => {
   const days = view === "week" ? Array.from({ length: 7 }, (_, i) => range[0].add(i, "day")) : [range[0]];
   const byDay = (d: Dayjs) => items.filter((m) => dayjs(m.start).isSame(d, "day"));
   const newAt = (d: Dayjs, e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canMeetings) return;
     const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
     const mins = Math.max(0, Math.min(23 * 60 + 30, Math.floor((y / HOUR_PX) * 2) * 30));
     setForm({ open: true, meeting: null, at: d.startOf("day").add(mins, "minute") });
@@ -236,10 +242,17 @@ const MeetingsPage: React.FC = () => {
             </div>
             <div className="db-hero-sub">Schedule calls with your team and with customers. Everyone gets an invite and a reminder, and each meeting has its own chat and shared notes.</div>
           </div>
-          <div className="db-hero-right">
-            <Button type="primary" size="large" icon={<PlusOutlined />} className="mt-new" onClick={() => setForm({ open: true, meeting: null, at: null })}>
-              New meeting
-            </Button>
+          <div className="db-hero-right mt-hero-btns">
+            {managesChat && (
+              <Button size="large" icon={<SettingOutlined />} className="mt-settings" onClick={() => setSettingsOpen(true)}>
+                Settings
+              </Button>
+            )}
+            {canMeetings && (
+              <Button type="primary" size="large" icon={<PlusOutlined />} className="mt-new" onClick={() => setForm({ open: true, meeting: null, at: null })}>
+                New meeting
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -322,9 +335,11 @@ const MeetingsPage: React.FC = () => {
               <div className="mt-empty">
                 <CalendarOutlined />
                 <p>No meetings in the next 30 days.</p>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => setForm({ open: true, meeting: null, at: null })}>
-                  New meeting
-                </Button>
+                {canMeetings && (
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => setForm({ open: true, meeting: null, at: null })}>
+                    New meeting
+                  </Button>
+                )}
               </div>
             )}
             {grouped.map((g) => (
@@ -396,6 +411,7 @@ const MeetingsPage: React.FC = () => {
         onEdit={(m) => setForm({ open: true, meeting: m, at: null })}
         onChanged={load}
       />
+      <ConnectSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <MeetingFormModal
         open={form.open}
         meeting={form.meeting}

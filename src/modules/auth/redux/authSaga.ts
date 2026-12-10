@@ -10,6 +10,7 @@ import AuthnService from ".";
 import { ASYNC_LOGIN_SUCCESS, ASYNC_LOGIN_FAILED } from "./authActions";
 import { StorageService } from "@/storage";
 import { MODULES_STORAGE_KEY } from "@/session/session";
+import { stopPushHere } from "@/session/stopPush";
 
 const authService = new AuthnService();
 const storageService = new StorageService();
@@ -76,6 +77,8 @@ function loginErrorMessage(error: any): string {
 
 function* logoutSaga() {
   try {
+    // While still signed in: this browser stops getting phone notifications.
+    yield call(stopPushHere);
     const response = yield call(authService.logout);
     if (response.data.success) {
       yield put({

@@ -8,6 +8,7 @@ import CallOverlay from "./calls/CallOverlay";
 import { myUserId } from "./ChatBits";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
 import MeetingsGlobal from "./meetings/MeetingsGlobal";
+import { onNotificationTap, pushOnHere, refreshPush } from "./push";
 
 const ChatPage = lazy(() => import("./ChatPage"));
 const MeetingsPage = lazy(() => import("./meetings/MeetingsPage"));
@@ -75,6 +76,13 @@ const ChatGlobal: React.FC = () => {
     return () => chatLive.stop();
   }, [allowed]);
 
+  // Phone notifications: keep this browser's sign-up current, and open the
+  // right page when one is tapped while SameBook is already open.
+  useEffect(() => {
+    void refreshPush();
+    return onNotificationTap((path) => navigate(path));
+  }, [navigate]);
+
   // "(3) SameBook" in the tab title while there are unread messages.
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\+?\)\s+/, "");
@@ -105,7 +113,8 @@ const ChatGlobal: React.FC = () => {
           : "New message";
     const link = `/app/chat?c=${e.conversation_id}`;
     if (document.hidden) {
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      // With phone notifications on here, the service worker shows it instead.
+      if (!pushOnHere() && typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
           const n = new Notification(title, { body, tag: `samebook-chat-${e.conversation_id}` });
           n.onclick = () => {

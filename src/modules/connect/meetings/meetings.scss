@@ -26,6 +26,9 @@
 
 .mt-hero .db-hero-right { display: flex; align-items: center; justify-content: flex-end; }
 .mt-new { height: 46px; padding: 0 22px; border-radius: 14px; font-weight: 700; box-shadow: 0 14px 30px -14px rgba(13, 148, 136, 0.8); }
+.mt-hero-btns { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.mt-settings { height: 46px; padding: 0 18px; border-radius: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.35); color: #fff; }
+.mt-settings:hover { background: rgba(255, 255, 255, 0.22) !important; color: #fff !important; border-color: rgba(255, 255, 255, 0.5) !important; }
 
 // ── toolbar ──────────────────────────────────────────────────────────────────
 .mt-bar {

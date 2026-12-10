@@ -17,6 +17,7 @@ import { type LiveEvent, chatLive } from "../live";
 import { DEVICE, callStore } from "./callStore";
 import { cameraTrack, canShareScreen, hasTwoCameras, mediaError, micTrack, screenTrack } from "./media";
 import { ringtone } from "./tones";
+import { pushOnHere } from "../push";
 
 export type GroupPhase = "idle" | "ringing" | "joining" | "active" | "ended";
 export type Quality = "good" | "weak" | "poor";
@@ -478,7 +479,8 @@ export class GroupCall {
       startedAt: Date.parse(c.started_at) || Date.now(),
     });
     this.stopTone = ringtone();
-    if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    // With phone notifications on here, the service worker shows it instead.
+    if (document.hidden && !pushOnHere() && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         this.notice = new Notification(`${who} started a ${c.kind === "video" ? "video" : "voice"} call`, {
           body: `In ${group} — open SameBook to join`,

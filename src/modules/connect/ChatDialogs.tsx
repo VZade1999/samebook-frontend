@@ -66,7 +66,10 @@ export const NewChatModal: React.FC<{
   people: ChatPerson[];
   onClose: () => void;
   onOpened: (c: ChatDetail) => void;
-}> = ({ open, mode: startMode, people, onClose, onOpened }) => {
+  /** An Admin's setting may keep groups to some roles. */
+  allowGroups?: boolean;
+}> = ({ open, mode: wantedMode, people, onClose, onOpened, allowGroups = true }) => {
+  const startMode = allowGroups ? wantedMode : "person";
   const [mode, setMode] = useState(startMode);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -114,14 +117,16 @@ export const NewChatModal: React.FC<{
           <p>{mode === "group" ? "Chat with several colleagues at once." : "Pick a colleague to chat with."}</p>
         </div>
       </div>
-      <div className="cx-seg" role="tablist">
-        <button type="button" role="tab" aria-selected={mode === "person"} className={mode === "person" ? "on" : undefined} onClick={() => setMode("person")}>
-          <MessageOutlined /> Person
-        </button>
-        <button type="button" role="tab" aria-selected={mode === "group"} className={mode === "group" ? "on" : undefined} onClick={() => setMode("group")}>
-          <TeamOutlined /> Group
-        </button>
-      </div>
+      {allowGroups && (
+        <div className="cx-seg" role="tablist">
+          <button type="button" role="tab" aria-selected={mode === "person"} className={mode === "person" ? "on" : undefined} onClick={() => setMode("person")}>
+            <MessageOutlined /> Person
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "group"} className={mode === "group" ? "on" : undefined} onClick={() => setMode("group")}>
+            <TeamOutlined /> Group
+          </button>
+        </div>
+      )}
       {mode === "person" ? (
         <PeoplePicker people={people} onPick={(p) => !busy && openWith(p)} autoFocus />
       ) : (

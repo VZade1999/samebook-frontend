@@ -15,6 +15,7 @@ import {
   PushpinFilled,
   ReloadOutlined,
   SearchOutlined,
+  SettingOutlined,
   SoundOutlined,
   TeamOutlined,
   WifiOutlined,
@@ -46,6 +47,10 @@ import { useRecordTypes } from "./ChatRecords";
 import { callStore, useCall } from "./calls/callStore";
 import { groupCall, useGroupCall } from "./calls/groupCall";
 import ChatThread from "./ChatThread";
+import ConnectSettingsModal from "./ConnectSettingsModal";
+import PushModal from "./PushModal";
+import { pushSupport, usePushOnHere } from "./push";
+import { useConnectAccess } from "./settingsStore";
 import { type LiveEvent, chatLive, useLive, useLiveEvent } from "./live";
 import "./chat.scss";
 
@@ -120,6 +125,11 @@ const ChatPage: React.FC = () => {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [newChat, setNewChat] = useState<{ open: boolean; mode: "person" | "group" }>({ open: false, mode: "person" });
   const [infoOpen, setInfoOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pushOpen, setPushOpen] = useState(false);
+  const pushOn = usePushOnHere();
+  const pushable = pushSupport() !== "unsupported";
+  const { canGroups, canMeetings, manage: managesChat } = useConnectAccess();
   const [dropped, setDropped] = useState<File[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [focusKey, setFocusKey] = useState(0);
@@ -713,9 +723,16 @@ const ChatPage: React.FC = () => {
               </div>
             </div>
             <div className="db-hero-btns">
-              <button type="button" className="db-btn glass" onClick={() => setNewChat({ open: true, mode: "group" })}>
-                <TeamOutlined /> New group
-              </button>
+              {managesChat && (
+                <button type="button" className="db-btn glass" onClick={() => setSettingsOpen(true)} aria-label="Chat & Meetings settings">
+                  <SettingOutlined /> Settings
+                </button>
+              )}
+              {canGroups && (
+                <button type="button" className="db-btn glass" onClick={() => setNewChat({ open: true, mode: "group" })}>
+                  <TeamOutlined /> New group
+                </button>
+              )}
               <button type="button" className="db-btn white" onClick={() => setNewChat({ open: true, mode: "person" })}>
                 <PlusOutlined /> New chat
               </button>
@@ -880,10 +897,16 @@ const ChatPage: React.FC = () => {
           </div>
 
           <div className="cx-list-foot">
-            {notifyPerm === "default" && (
-              <button type="button" className="cx-link" onClick={askPopups}>
-                <BellOutlined /> Turn on pop-ups for new messages
+            {pushable ? (
+              <button type="button" className={`cx-link${pushOn ? " quiet" : ""}`} onClick={() => setPushOpen(true)}>
+                <BellOutlined /> {pushOn ? "Notifications are on here" : "Get notifications when SameBook is closed"}
               </button>
+            ) : (
+              notifyPerm === "default" && (
+                <button type="button" className="cx-link" onClick={askPopups}>
+                  <BellOutlined /> Turn on pop-ups for new messages
+                </button>
+              )
             )}
             <span className="cx-privacy" title="Your company's Admins can read chats, as for any work messaging.">
               <LockOutlined /> Chats stay inside {company}. Admins can read them.
@@ -922,9 +945,11 @@ const ChatPage: React.FC = () => {
                 <button type="button" className="cx-btn primary" onClick={() => setNewChat({ open: true, mode: "person" })}>
                   <PlusOutlined /> New chat
                 </button>
-                <button type="button" className="cx-btn" onClick={() => setNewChat({ open: true, mode: "group" })}>
-                  <TeamOutlined /> New group
-                </button>
+                {canGroups && (
+                  <button type="button" className="cx-btn" onClick={() => setNewChat({ open: true, mode: "group" })}>
+                    <TeamOutlined /> New group
+                  </button>
+                )}
               </div>
               <p className="cx-welcome-note">
                 <LockOutlined /> Only people in {company} can see these chats. Your company's Admins can read them.
@@ -999,7 +1024,8 @@ const ChatPage: React.FC = () => {
                   </Tooltip>
                 ) : (
                   conv.kind === "GROUP" &&
-                  !conv.as_admin && (
+                  !conv.as_admin &&
+                  canMeetings && (
                     <Tooltip title="Schedule a meeting with this group">
                       <button
                         type="button"
@@ -1085,7 +1111,10 @@ const ChatPage: React.FC = () => {
         </section>
       </div>
 
+      <ConnectSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <PushModal open={pushOpen} onClose={() => setPushOpen(false)} />
       <NewChatModal
+        allowGroups={canGroups}
         open={newChat.open}
         mode={newChat.mode}
         people={people}

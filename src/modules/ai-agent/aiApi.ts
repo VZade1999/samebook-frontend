@@ -3,7 +3,7 @@
 import api from "@/api/axios";
 
 export type ActionStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED" | "CANCELLED" | "EXPIRED";
-export type RecordType = "customer" | "product" | "quotation" | "challan" | "invoice" | "warehouse" | "company" | "purchase_order" | "supplier_bill" | "customer_ledger" | "supplier_ledger" | "expense";
+export type RecordType = "customer" | "product" | "quotation" | "challan" | "invoice" | "warehouse" | "company" | "purchase_order" | "supplier_bill" | "customer_ledger" | "supplier_ledger" | "expense" | "chat" | "meeting";
 
 export interface AiRecord {
   type: RecordType;
@@ -189,6 +189,8 @@ export const RECORD_WORD: Record<RecordType, string> = {
   customer_ledger: "Ledger",
   supplier_ledger: "Ledger",
   expense: "Expense",
+  chat: "Chat with",
+  meeting: "Meeting",
 };
 
 export const recordLink = (r: AiRecord) => {
@@ -215,6 +217,10 @@ export const recordLink = (r: AiRecord) => {
       return `/app/ledger?party=supplier:${r.id}`;
     case "expense":
       return `/app/expenses?open=expense:${r.id}`;
+    case "chat":
+      return `/app/chat?c=${r.id}`;
+    case "meeting":
+      return `/app/meetings?m=${r.id}`;
     default:
       return "/app/companies";
   }
