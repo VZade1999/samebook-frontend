@@ -218,6 +218,9 @@
     box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.55);
   }
   &:focus-visible .cc-ctl-icon { outline: 2px solid #5eead4; outline-offset: 2px; }
+  // Greyed out: this device can't do it (phones can't share their screen); tapping says why.
+  &.dim { opacity: 0.4; cursor: default; }
+  &.dim:hover .cc-ctl-icon { background: var(--cc-glass); }
 }
 
 // ── incoming call card ─────────────────────────────────────────────────────
@@ -323,6 +326,15 @@
   .cc-controls { bottom: 16px; gap: 6px; padding: 10px 10px 8px; max-width: calc(100vw - 16px); }
   .cc-ctl .cc-ctl-icon { width: 48px; height: 48px; font-size: 19px; }
   .cc-ctl .cc-ctl-label { font-size: 10px; }
+  // Six or seven buttons (group calls, a second camera): shrink a little and
+  // let long labels wrap, so they still fit across a 360px phone.
+  .cc-controls:has(> .cc-ctl:nth-child(6)) {
+    gap: min(6px, 1.2vw);
+    padding-inline: min(10px, 2.4vw);
+    .cc-ctl { max-width: calc(min(48px, 11vw) + 6px); }
+    .cc-ctl-icon { width: min(48px, 11vw); height: min(48px, 11vw); font-size: 18px; }
+    .cc-ctl-label { white-space: normal; text-align: center; line-height: 1.2; }
+  }
   .cc-av.xl { width: 104px; height: 104px; font-size: 36px; }
   .cc-mini { left: 12px; right: 12px; bottom: 12px; border-radius: 18px; }
   .cc-mini-open { flex: 1; }

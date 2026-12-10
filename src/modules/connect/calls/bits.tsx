@@ -1,6 +1,7 @@
 // Small pieces shared by the 1-to-1 and group call screens.
 import React, { useEffect, useRef, useState } from "react";
 import { message as toast } from "antd";
+import { noShareReason } from "./media";
 
 export const initials = (name: string) => {
   const p = (name || "").trim().split(/\s+/).filter(Boolean);
@@ -55,22 +56,34 @@ export const run = (fn: () => Promise<unknown> | void) => {
     .catch((e) => toast.error(e?.message || "That didn't work"));
 };
 
+/** Tapping the greyed-out "Share screen" button says why it can't. */
+export const explainNoShare = () => toast.info({ content: noShareReason(), key: "no-share" });
+
 export const QUALITY: Record<string, string> = { weak: "Weak connection", poor: "Poor connection" };
 
 /**
  * A call button. White = a special mode is on (muted, sharing, data saver);
- * a line through the icon = that thing is off (the camera).
+ * a line through the icon = that thing is off (the camera); greyed out
+ * (dim) = this device can't do it, and tapping it says why.
  */
-export const Ctl: React.FC<{ label: string; aria?: string; on?: boolean; danger?: boolean; off?: boolean; onClick: () => void; children: React.ReactNode }> = ({
+export const Ctl: React.FC<{ label: string; aria?: string; on?: boolean; danger?: boolean; off?: boolean; dim?: boolean; onClick: () => void; children: React.ReactNode }> = ({
   label,
   aria,
   on,
   danger,
   off,
+  dim,
   onClick,
   children,
 }) => (
-  <button type="button" className={`cc-ctl${on ? " on" : ""}${danger ? " danger" : ""}${off ? " slash" : ""}`} onClick={onClick} aria-label={aria || label} aria-pressed={on}>
+  <button
+    type="button"
+    className={`cc-ctl${on ? " on" : ""}${danger ? " danger" : ""}${off ? " slash" : ""}${dim ? " dim" : ""}`}
+    onClick={onClick}
+    aria-label={aria || label}
+    aria-pressed={on}
+    aria-disabled={dim || undefined}
+  >
     <span className="cc-ctl-icon">{children}</span>
     <span className="cc-ctl-label">{label}</span>
   </button>

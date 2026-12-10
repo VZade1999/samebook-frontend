@@ -15,7 +15,7 @@ import {
   VideoCameraOutlined,
   WifiOutlined,
 } from "@ant-design/icons";
-import { Ctl, PlayAudio, QUALITY, StreamVideo, clock, initials, run, useTick } from "./bits";
+import { Ctl, PlayAudio, QUALITY, StreamVideo, clock, explainNoShare, initials, run, useTick } from "./bits";
 import { type CallView, callStore, useCall } from "./callStore";
 import GroupCallOverlay from "./GroupCallOverlay";
 import "./calls.scss";
@@ -81,11 +81,14 @@ const CallScreen: React.FC<{ v: CallView }> = ({ v }) => {
           <Ctl label="Camera" aria={v.camera ? "Turn camera off" : "Turn camera on"} off={!v.camera} onClick={() => run(() => callStore.toggleCamera())}>
             <VideoCameraOutlined />
           </Ctl>
-          {callStore.canShare && (
-            <Ctl label={v.sharing ? "Stop sharing" : "Share screen"} on={v.sharing} onClick={() => run(() => callStore.toggleShare())}>
-              <DesktopOutlined />
-            </Ctl>
-          )}
+          <Ctl
+            label={v.sharing ? "Stop sharing" : "Share screen"}
+            on={v.sharing}
+            dim={!callStore.canShare}
+            onClick={() => (callStore.canShare ? run(() => callStore.toggleShare()) : explainNoShare())}
+          >
+            <DesktopOutlined />
+          </Ctl>
           {v.canSwitchCamera && v.camera && (
             <Ctl label="Flip" onClick={() => run(() => callStore.switchCamera())}>
               <SwapOutlined />

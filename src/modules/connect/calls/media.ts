@@ -43,6 +43,12 @@ export const hasTwoCameras = async () => {
 export const canShareScreen = () =>
   typeof navigator !== "undefined" && !!navigator.mediaDevices && "getDisplayMedia" in navigator.mediaDevices && !window.matchMedia("(hover: none)").matches;
 
+/** Why "Share screen" is greyed out on this device. */
+export const noShareReason = () =>
+  window.matchMedia("(hover: none)").matches
+    ? "Phones and tablets can't share their screen. To share, join the call from a computer."
+    : "This browser can't share the screen. Try Chrome, Edge or Firefox.";
+
 /** Asks which screen or window to share; null when they press Cancel. */
 export const screenTrack = async (): Promise<MediaStreamTrack | null> => {
   let s: MediaStream;

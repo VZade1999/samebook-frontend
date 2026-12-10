@@ -19,7 +19,7 @@ import {
   VideoCameraOutlined,
   WifiOutlined,
 } from "@ant-design/icons";
-import { Ctl, PlayAudio, QUALITY, StreamVideo, clock, initials, run, useTick } from "./bits";
+import { Ctl, PlayAudio, QUALITY, StreamVideo, clock, explainNoShare, initials, run, useTick } from "./bits";
 import { type GroupCall, type GroupView, type Tile, groupCall } from "./groupCall";
 import { useLiveEvent } from "../live";
 
@@ -152,11 +152,14 @@ const GroupScreen: React.FC<{ v: GroupView }> = ({ v }) => {
           <Ctl label="Camera" aria={v.camera ? "Turn camera off" : "Turn camera on"} off={!v.camera} onClick={() => run(() => g.toggleCamera())}>
             <VideoCameraOutlined />
           </Ctl>
-          {g.canShare && (
-            <Ctl label={v.sharing ? "Stop sharing" : "Share screen"} on={v.sharing} onClick={() => run(() => g.toggleShare())}>
-              <DesktopOutlined />
-            </Ctl>
-          )}
+          <Ctl
+            label={v.sharing ? "Stop sharing" : "Share screen"}
+            on={v.sharing}
+            dim={!g.canShare}
+            onClick={() => (g.canShare ? run(() => g.toggleShare()) : explainNoShare())}
+          >
+            <DesktopOutlined />
+          </Ctl>
           {v.canSwitchCamera && v.camera && (
             <Ctl label="Flip" onClick={() => run(() => g.switchCamera())}>
               <SwapOutlined />
