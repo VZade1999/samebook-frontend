@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notification } from "antd";
+import { pollWhileVisible } from "@/utils/pollWhileVisible";
 import { crmService } from "./services/crmService";
 import { CRM_CHANGED_EVENT, CrmMeta, CrmSummary, emitCrmChanged } from "./constants";
 
@@ -57,7 +58,7 @@ const fetchSummary = () => {
   return promise;
 };
 
-/** My follow-up counts; refreshes on focus, every 5 minutes and after changes. */
+/** My follow-up counts; refreshes when you come back, every 5 minutes while on screen, and after changes. */
 export const useCrmSummary = (enabled = true) => {
   const [summary, setSummary] = useState<CrmSummary | null>(null);
   const load = useCallback(() => {
@@ -67,13 +68,10 @@ export const useCrmSummary = (enabled = true) => {
       .catch(() => undefined);
   }, [enabled]);
   useEffect(() => {
-    load();
-    const t = setInterval(load, 5 * 60_000);
-    window.addEventListener("focus", load);
+    const stop = pollWhileVisible(load, 5 * 60_000);
     window.addEventListener(CRM_CHANGED_EVENT, load);
     return () => {
-      clearInterval(t);
-      window.removeEventListener("focus", load);
+      stop();
       window.removeEventListener(CRM_CHANGED_EVENT, load);
     };
   }, [load]);

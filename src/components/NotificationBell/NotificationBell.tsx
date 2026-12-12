@@ -16,6 +16,7 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import { useNavigate } from "react-router-dom";
 import api from "@/api/axios";
+import { pollWhileVisible } from "@/utils/pollWhileVisible";
 import "./notificationBell.scss";
 
 dayjs.extend(relativeTime);
@@ -50,7 +51,8 @@ const POLL_MS = 60_000;
 
 /**
  * Header bell: in-app notifications from any module (tasks today; others can
- * write to the same table). Polls the unread count every minute and on focus;
+ * write to the same table). Checks the unread count every minute while the
+ * page is on screen, and when you come back to it (never in a hidden tab);
  * loads the list when opened. Notifications of add-ons the company has
  * switched off are filtered out by the server.
  */
@@ -82,13 +84,10 @@ const NotificationBell: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadCount();
-    const t = setInterval(loadCount, POLL_MS);
-    window.addEventListener("focus", loadCount);
+    const stop = pollWhileVisible(loadCount, POLL_MS);
     window.addEventListener("samebook:tasks-changed", loadCount);
     return () => {
-      clearInterval(t);
-      window.removeEventListener("focus", loadCount);
+      stop();
       window.removeEventListener("samebook:tasks-changed", loadCount);
     };
   }, [loadCount]);

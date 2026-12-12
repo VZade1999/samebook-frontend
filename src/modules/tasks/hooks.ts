@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { pollWhileVisible } from "@/utils/pollWhileVisible";
 import { tasksService } from "./services/tasksService";
 import { TASKS_CHANGED_EVENT, UserRef } from "./constants";
 
@@ -56,7 +57,7 @@ const fetchSummary = () => {
   return promise;
 };
 
-/** My counts for badges/reminders; refreshes on focus and after task changes. */
+/** My counts for badges/reminders; refreshes when you come back, every 5 minutes while on screen, and after task changes. */
 export const useTaskSummary = (enabled = true) => {
   const [summary, setSummary] = useState<TaskSummary | null>(null);
   const load = useCallback(() => {
@@ -66,13 +67,10 @@ export const useTaskSummary = (enabled = true) => {
       .catch(() => undefined);
   }, [enabled]);
   useEffect(() => {
-    load();
-    const t = setInterval(load, 5 * 60_000);
-    window.addEventListener("focus", load);
+    const stop = pollWhileVisible(load, 5 * 60_000);
     window.addEventListener(TASKS_CHANGED_EVENT, load);
     return () => {
-      clearInterval(t);
-      window.removeEventListener("focus", load);
+      stop();
       window.removeEventListener(TASKS_CHANGED_EVENT, load);
     };
   }, [load]);

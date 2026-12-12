@@ -182,7 +182,9 @@ const TeamAttendancePage: React.FC = () => {
   // Auto-refresh the "today" board every 2 minutes while it is visible.
   useEffect(() => {
     if (tab !== "today") return;
-    const t = setInterval(() => dispatch(getTeamToday() as any), 120000);
+    const t = setInterval(() => {
+      if (!document.hidden) dispatch(getTeamToday() as any);
+    }, 120000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
