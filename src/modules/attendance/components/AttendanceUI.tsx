@@ -1,6 +1,6 @@
 import React from "react";
 import { Drawer } from "antd";
-import { ExclamationCircleOutlined, InfoCircleOutlined } from "@ant-design/icons";
+import { EditOutlined, EnvironmentOutlined, ExclamationCircleOutlined, HomeOutlined, InfoCircleOutlined } from "@ant-design/icons";
 import {
   DayStatus,
   fmtDay,
@@ -9,6 +9,34 @@ import {
   leaveLabel,
   statusMeta,
 } from "../constants";
+import { formatDistance } from "../utils/geo";
+
+/** "Office · Pune HQ" / "Remote · 3.4 km · waiting approval" for a day or a team row. */
+export const WhereTag: React.FC<{
+  mode?: string | null;
+  office?: string | null;
+  distance?: number | null;
+  remoteStatus?: string | null;
+  rejected?: boolean;
+  compact?: boolean;
+}> = ({ mode, office, distance, remoteStatus, rejected, compact }) => {
+  if (rejected) return <span className="att-where rejected"><HomeOutlined /> Remote · rejected</span>;
+  if (!mode) return null;
+  if (mode === "OFFICE") {
+    return (
+      <span className="att-where office" title={office ? `At ${office}` : "At the office"}>
+        <EnvironmentOutlined /> {office || "Office"}
+      </span>
+    );
+  }
+  const dist = distance !== null && distance !== undefined ? formatDistance(distance) : null;
+  return (
+    <span className={`att-where remote${remoteStatus === "pending" ? " pending" : ""}`} title={dist && office ? `${dist} from ${office}` : undefined}>
+      <HomeOutlined /> Remote{!compact && dist ? ` · ${dist}` : ""}
+      {remoteStatus === "pending" ? " · waiting" : ""}
+    </span>
+  );
+};
 
 export const StatusPill: React.FC<{ status?: string; label?: string; lg?: boolean }> = ({ status, label, lg }) => {
   const s = statusMeta(status);
@@ -36,11 +64,15 @@ interface DayDrawerProps {
   person?: string;
   /** Raw attendance rows for that date, when available. */
   sessions?: any[];
+  /** Office names by id (for "Office · Pune HQ"). */
+  officeNames?: Map<number, string>;
+  /** Shows a "Fix this day" button (own attendance, last 30 days). */
+  onFixPunch?: (day: DayStatus) => void;
   onClose: () => void;
 }
 
 /** Side drawer with the full breakdown of one day. */
-export const DayDetailsDrawer: React.FC<DayDrawerProps> = ({ open, day, timezone, person, sessions, onClose }) => {
+export const DayDetailsDrawer: React.FC<DayDrawerProps> = ({ open, day, timezone, person, sessions, officeNames, onFixPunch, onClose }) => {
   const width = typeof window !== "undefined" ? Math.min(400, window.innerWidth) : 400;
   const hasPunch = !!day?.punch_in;
   return (
@@ -92,6 +124,20 @@ export const DayDetailsDrawer: React.FC<DayDrawerProps> = ({ open, day, timezone
               <span className="k">Overtime</span>
               <span className="v">{day.overtime_minutes > 0 ? fmtMinutes(day.overtime_minutes) : "—"}</span>
             </div>
+            {(day.work_mode || day.remote_rejected) && (
+              <div className="att-detail-row">
+                <span className="k">Where</span>
+                <span className="v">
+                  <WhereTag
+                    mode={day.work_mode}
+                    office={day.office_id ? officeNames?.get(day.office_id) ?? null : null}
+                    distance={day.distance_m}
+                    remoteStatus={day.remote_status}
+                    rejected={day.remote_rejected && !day.punch_in}
+                  />
+                </span>
+              </div>
+            )}
             {day.leave && (
               <div className="att-detail-row">
                 <span className="k">Leave</span>
@@ -125,11 +171,29 @@ export const DayDetailsDrawer: React.FC<DayDrawerProps> = ({ open, day, timezone
               Worked on a {day.status === "HOLIDAY" ? "holiday" : "weekly off"} — all hours count as overtime.
             </div>
           )}
+          {day.remote_status === "pending" && (
+            <div className="att-note info">
+              <InfoCircleOutlined style={{ marginTop: 2 }} />
+              Remote day waiting for the manager's approval.
+            </div>
+          )}
+          {day.remote_rejected && !hasPunch && (
+            <div className="att-note warn">
+              <ExclamationCircleOutlined style={{ marginTop: 2 }} />
+              The manager rejected this Remote day, so it doesn't count as worked.
+            </div>
+          )}
           {!hasPunch && day.status === "ABSENT" && (
             <div className="att-note warn">
               <ExclamationCircleOutlined style={{ marginTop: 2 }} />
               No attendance was recorded on this working day.
             </div>
+          )}
+
+          {onFixPunch && (
+            <button type="button" className="att-btn" style={{ marginTop: 14, width: "100%" }} onClick={() => onFixPunch(day)}>
+              <EditOutlined /> {hasPunch ? "Fix this day's punch" : "I worked this day — add my punch"}
+            </button>
           )}
 
           {sessions && sessions.length > 1 && (

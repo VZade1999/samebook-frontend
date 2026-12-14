@@ -1,5 +1,5 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
-import { attendanceService, AttendanceSettingsPayload } from "../services/attendanceService";
+import { attendanceService, AttendanceSettingsPayload, PunchPayload } from "../services/attendanceService";
 
 // Responses come back as { success, message, data }. A non-2xx status lands in
 // the catch; a 2xx with success:false is treated the same way.
@@ -21,9 +21,9 @@ const errPayload = (error: any) => {
 
 export const punchIn = createAsyncThunk(
   "attendance/punchIn",
-  async (notes: string | undefined, { rejectWithValue }) => {
+  async (payload: PunchPayload | undefined, { rejectWithValue }) => {
     try {
-      const response = await attendanceService.punchIn(notes);
+      const response = await attendanceService.punchIn(payload);
       return response.data.data;
     } catch (error: any) {
       return rejectWithValue(error.response?.data);
@@ -33,9 +33,9 @@ export const punchIn = createAsyncThunk(
 
 export const punchOut = createAsyncThunk(
   "attendance/punchOut",
-  async (notes: string | undefined, { rejectWithValue }) => {
+  async (payload: PunchPayload | undefined, { rejectWithValue }) => {
     try {
-      const response = await attendanceService.punchOut(notes);
+      const response = await attendanceService.punchOut(payload);
       return response.data.data;
     } catch (error: any) {
       return rejectWithValue(error.response?.data);

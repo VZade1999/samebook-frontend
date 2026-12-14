@@ -1,8 +1,22 @@
-import React, { useState } from "react";
-import { Modal, DatePicker, Input, Button, message, Segmented, Radio } from "antd";
+import React, { useEffect, useState } from "react";
+import { Modal, DatePicker, Input, Button, message, Segmented, Radio, Select } from "antd";
 import { useDispatch } from "react-redux";
 import dayjs, { Dayjs } from "dayjs";
 import { requestLeave } from "../redux/leaveActions";
+import { hrService } from "@/modules/attendance/services/hrService";
+
+interface TypeOption {
+  id: number;
+  name: string;
+  color: string | null;
+  is_paid: boolean;
+  available: number | null;
+  quota: number | null;
+}
+
+const fmtDays = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const leftLabel = (t: TypeOption) =>
+  t.quota == null ? (t.is_paid ? "no limit" : "unpaid") : `${fmtDays(Math.max(0, t.available ?? 0))} left`;
 
 const { RangePicker } = DatePicker;
 
@@ -26,11 +40,45 @@ const RequestLeaveModal: React.FC<Props> = ({ visible, onClose, onSuccess }) => 
   const [halfDayPeriod, setHalfDayPeriod] = useState<HalfDayPeriod>("AM");
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
+  const [types, setTypes] = useState<TypeOption[]>([]);
+  const [typeId, setTypeId] = useState<number | null>(null);
+
+  // Leave types and this year's balance, fresh every time the form opens.
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    hrService
+      .balance()
+      .then((d: any) => {
+        if (!live) return;
+        const byType = new Map<number, any>((d?.balances ?? []).map((b: any) => [Number(b.leave_type_id), b]));
+        setTypes(
+          (d?.types ?? []).map((t: any) => {
+            const b = byType.get(Number(t.id));
+            return {
+              id: Number(t.id),
+              name: t.name,
+              color: t.color ?? null,
+              is_paid: !!t.is_paid,
+              quota: b?.quota ?? null,
+              available: b?.available ?? null,
+            };
+          }),
+        );
+      })
+      .catch(() => live && setTypes([]));
+    return () => {
+      live = false;
+    };
+  }, [visible]);
+
+  const picked = types.find((t) => t.id === typeId) ?? null;
+  const typeValid = types.length === 0 || !!picked;
 
   const wordCount = reason.trim().split(/\s+/).filter(Boolean).length;
   const reasonValid = reason.trim().length >= MIN_CHARS && wordCount >= MIN_WORDS;
   const datesValid = leaveType === "FULL_DAY" ? !!range : !!halfDayDate;
-  const isValid = reasonValid && datesValid;
+  const isValid = reasonValid && datesValid && typeValid;
 
   const reset = () => {
     setLeaveType("FULL_DAY");
@@ -38,6 +86,7 @@ const RequestLeaveModal: React.FC<Props> = ({ visible, onClose, onSuccess }) => 
     setHalfDayDate(dayjs());
     setHalfDayPeriod("AM");
     setReason("");
+    setTypeId(null);
   };
 
   const handleSubmit = async () => {
@@ -51,6 +100,7 @@ const RequestLeaveModal: React.FC<Props> = ({ visible, onClose, onSuccess }) => 
               to_date: range![1].format("YYYY-MM-DD"),
               leave_type: "FULL_DAY" as const,
               reason: reason.trim(),
+              ...(picked && { leave_type_id: picked.id }),
             }
           : {
               from_date: halfDayDate!.format("YYYY-MM-DD"),
@@ -58,6 +108,7 @@ const RequestLeaveModal: React.FC<Props> = ({ visible, onClose, onSuccess }) => 
               leave_type: "HALF_DAY" as const,
               half_day_period: halfDayPeriod,
               reason: reason.trim(),
+              ...(picked && { leave_type_id: picked.id }),
             };
 
       const response = await dispatch(requestLeave(payload) as any);
@@ -92,9 +143,39 @@ const RequestLeaveModal: React.FC<Props> = ({ visible, onClose, onSuccess }) => 
       ]}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {types.length > 0 && (
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "var(--muted-foreground)" }}>
+              Kind of leave
+            </div>
+            <Select
+              style={{ width: "100%" }}
+              placeholder="Pick casual, sick, earned…"
+              value={typeId ?? undefined}
+              onChange={(v) => setTypeId(v)}
+              options={types.map((t) => ({
+                value: t.id,
+                disabled: t.quota != null && (t.available ?? 0) <= 0,
+                label: (
+                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 99, background: t.color || "#4F46E5", flex: "none" }} />
+                    <span style={{ flex: 1 }}>{t.name}</span>
+                    <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>{leftLabel(t)}</span>
+                  </span>
+                ),
+              }))}
+            />
+            {picked && picked.quota != null && (
+              <div style={{ fontSize: 11.5, marginTop: 4, color: "var(--muted-foreground)" }}>
+                {fmtDays(Math.max(0, picked.available ?? 0))} of {fmtDays(picked.quota)} days left this year. Weekly offs and holidays are not counted.
+              </div>
+            )}
+          </div>
+        )}
+
         <div>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "var(--muted-foreground)" }}>
-            Leave Type
+            Full or half day
           </div>
           <Segmented
             block

@@ -24,6 +24,11 @@ import {
   DeleteOutlined,
   DownloadOutlined,
   FieldTimeOutlined,
+  FileExcelOutlined,
+  FilePdfOutlined,
+  HomeOutlined,
+  IdcardOutlined,
+  RollbackOutlined,
   FileTextOutlined,
   GiftOutlined,
   HourglassOutlined,
@@ -71,15 +76,21 @@ import {
   todayInTz,
   toMinutes,
 } from "../constants";
-import { DayDetailsDrawer, EmptyState, StatusPill } from "../components/AttendanceUI";
+import { DayDetailsDrawer, EmptyState, StatusPill, WhereTag } from "../components/AttendanceUI";
+import HrSetupPanels from "../components/HrSetupPanels";
+import EmployeesTab from "../components/EmployeesTab";
+import { errorText, hrService } from "../services/hrService";
+import { dayCode, downloadMonthPdf, downloadMonthXlsx, isRemoteDay, totalsFor } from "../utils/monthExport";
+import { formatDistance } from "../utils/geo";
 import "../styles/attendance.scss";
 
-type TabKey = "today" | "monthly" | "leave" | "settings";
-const TAB_KEYS: TabKey[] = ["today", "monthly", "leave", "settings"];
+type TabKey = "today" | "monthly" | "leave" | "employees" | "settings";
+const TAB_KEYS: TabKey[] = ["today", "monthly", "leave", "employees", "settings"];
 
-type TodayFilter = "all" | "present" | "late" | "not_marked" | "leave" | "off";
+type TodayFilter = "all" | "present" | "late" | "remote" | "not_marked" | "leave" | "off";
 const TODAY_FILTER_STATUSES: Record<TodayFilter, DayStatusCode[] | null> = {
   all: null,
+  remote: null, // matched on work_mode, not status
   present: ["PRESENT"],
   late: ["LATE"],
   not_marked: ["NOT_MARKED"],
@@ -91,6 +102,8 @@ const LEAVE_STYLE: Record<string, { color: string; bg: string }> = {
   pending: { color: "#D97706", bg: "rgba(217,119,6,.13)" },
   approved: { color: "#059669", bg: "rgba(5,150,105,.13)" },
   rejected: { color: "#DC2626", bg: "rgba(220,38,38,.12)" },
+  cancelled: { color: "#64748B", bg: "rgba(100,116,139,.13)" },
+  revoked: { color: "#BE185D", bg: "rgba(190,24,93,.12)" },
 };
 
 const pctClass = (p: number) => (p >= 90 ? "good" : p >= 75 ? "mid" : "low");
@@ -156,6 +169,10 @@ const TeamAttendancePage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string | undefined>("pending");
   const [rejectingId, setRejectingId] = useState<number | null>(null);
   const [rejectNote, setRejectNote] = useState("");
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [revokeNote, setRevokeNote] = useState("");
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
   const [detail, setDetail] = useState<{ name: string; day: DayStatus } | null>(null);
   const [holidayYear, setHolidayYear] = useState<number>(() => Number(todayInTz(DEFAULT_SETTINGS.timezone).slice(0, 4)));
   const [holidayDate, setHolidayDate] = useState<Dayjs | null>(null);
@@ -270,6 +287,24 @@ const TeamAttendancePage: React.FC = () => {
     }
   };
 
+  const handleRevoke = async (id: number) => {
+    const note = revokeNote.trim();
+    if (note.length < 3) return;
+    setRevokeBusy(true);
+    try {
+      const res = await hrService.decideLeave(id, "revoke", note);
+      message.success(res?.message || "Leave taken back");
+      setRevokingId(null);
+      setRevokeNote("");
+      dispatch(getTeamLeaves(statusFilter) as any);
+      refreshTeamData();
+    } catch (e) {
+      message.error(errorText(e, "Couldn't take back this leave"));
+    } finally {
+      setRevokeBusy(false);
+    }
+  };
+
   // ── Settings actions ────────────────────────────────────────────────────
   const handleSaveSettings = async (values: any) => {
     const payload = {
@@ -324,14 +359,26 @@ const TeamAttendancePage: React.FC = () => {
 
   const todayRows = useMemo(() => {
     const allowed = TODAY_FILTER_STATUSES[todayFilter];
-    return employees.filter((e) => (!allowed || allowed.includes(e.status)) && matchesSearch(e.name, e.email));
+    return employees.filter(
+      (e) =>
+        (todayFilter === "remote" ? e.work_mode === "REMOTE" && !e.remote_rejected : !allowed || allowed.includes(e.status)) &&
+        matchesSearch(e.name, e.email),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employees, todayFilter, q]);
 
-  const todayCards: { key: TodayFilter; label: string; icon: React.ReactNode; color: string; value: number }[] = [
+  const todayCards: { key: TodayFilter; label: string; icon: React.ReactNode; color: string; value: number; note?: string }[] = [
     { key: "all", label: "Total", icon: <TeamOutlined />, color: "#4F46E5", value: counts?.total ?? employees.length },
     { key: "present", label: "Present", icon: <CheckCircleOutlined />, color: "#059669", value: counts?.present ?? 0 },
     { key: "late", label: "Late", icon: <ClockCircleOutlined />, color: "#D97706", value: counts?.late ?? 0 },
+    {
+      key: "remote",
+      label: "Remote",
+      note: counts?.remote_pending ? `${counts.remote_pending} waiting for approval` : undefined,
+      icon: <HomeOutlined />,
+      color: "#DB2777",
+      value: counts?.remote ?? 0,
+    },
     { key: "not_marked", label: "Not in yet", icon: <HourglassOutlined />, color: "#6B7280", value: counts?.not_marked ?? 0 },
     {
       key: "leave",
@@ -347,7 +394,9 @@ const TeamAttendancePage: React.FC = () => {
     {
       title: "Employee",
       key: "name",
-      render: (_: any, r: TeamTodayRow) => <Person id={r.user_id} name={r.name} email={r.email} />,
+      render: (_: any, r: TeamTodayRow) => (
+        <Person id={r.user_id} name={r.name} email={[r.employee_code, r.designation].filter(Boolean).join(" · ") || r.email} />
+      ),
     },
     {
       title: "Status",
@@ -361,6 +410,36 @@ const TeamAttendancePage: React.FC = () => {
           {r.leave && r.status !== "ON_LEAVE" && <span className="att-person-email">{leaveLabel(r.leave)}</span>}
         </div>
       ),
+    },
+    {
+      title: "Where",
+      key: "where",
+      width: 170,
+      render: (_: any, r: TeamTodayRow) =>
+        r.punch_in ? (
+          <Tooltip
+            title={
+              r.work_mode === "REMOTE" && r.distance_m != null && r.office_name
+                ? `${formatDistance(r.distance_m)} from ${r.office_name}${r.home_office && r.home_office !== r.office_name ? ` · based at ${r.home_office}` : ""}`
+                : r.home_office
+                  ? `Based at ${r.home_office}`
+                  : undefined
+            }
+          >
+            <span>
+              <WhereTag
+                mode={r.work_mode}
+                office={r.office_name}
+                distance={r.distance_m}
+                remoteStatus={r.remote_status}
+                rejected={r.remote_rejected}
+              />
+              {!r.work_mode && <span className="att-dash">—</span>}
+            </span>
+          </Tooltip>
+        ) : (
+          <span className="att-dash">—</span>
+        ),
     },
     {
       title: "Punch in",
@@ -438,6 +517,7 @@ const TeamAttendancePage: React.FC = () => {
       "Half day",
       "Absent",
       "Leave",
+      "Remote days",
       "Hours worked",
       "Overtime hours",
       "Attendance %",
@@ -447,10 +527,7 @@ const TeamAttendancePage: React.FC = () => {
       const days = dayIndex.get(e.user_id) || new Map();
       const t = monthTotals(e);
       const cells = monthDays.map((d) => {
-        const day = days.get(d);
-        if (!day) return "";
-        const code = statusMeta(day.status).short;
-        return day.status === "UPCOMING" || day.status === "NA" ? "" : code;
+        return dayCode(days.get(d));
       });
       lines.push(
         [
@@ -462,6 +539,7 @@ const TeamAttendancePage: React.FC = () => {
           t.hd,
           t.a,
           t.lv,
+          totalsFor(e).remote,
           (t.mins / 60).toFixed(2),
           ((e.stats?.overtime_minutes || 0) / 60).toFixed(2),
           t.pct,
@@ -473,7 +551,7 @@ const TeamAttendancePage: React.FC = () => {
     lines.push("");
     lines.push(
       csvEscape(
-        "Legend: " + LEGEND.map((s) => `${statusMeta(s).short}=${statusMeta(s).label}`).join("; "),
+        "Legend: " + LEGEND.map((s) => `${statusMeta(s).short}=${statusMeta(s).label}`).join("; ") + "; ·R=worked Remote",
       ),
     );
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -485,6 +563,29 @@ const TeamAttendancePage: React.FC = () => {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const exportInput = () => ({
+    month,
+    days: monthDays,
+    people: monthRows,
+    dayIndex,
+    weeklyOffs: settings.weekly_offs,
+  });
+  const exportFile = async (kind: "xlsx" | "pdf") => {
+    if (!monthRows.length) {
+      message.info("Nothing to export for this month");
+      return;
+    }
+    setExporting(kind);
+    try {
+      if (kind === "xlsx") downloadMonthXlsx(exportInput());
+      else await downloadMonthPdf(exportInput());
+    } catch (e) {
+      message.error(errorText(e, "Export failed"));
+    } finally {
+      setExporting(null);
+    }
   };
 
   // ── Derived: leave ──────────────────────────────────────────────────────
@@ -504,6 +605,7 @@ const TeamAttendancePage: React.FC = () => {
     { key: "today", label: "Today", icon: <FieldTimeOutlined /> },
     { key: "monthly", label: "Monthly", icon: <TableOutlined /> },
     { key: "leave", label: "Leave requests", icon: <FileTextOutlined />, count: pendingCount || undefined },
+    { key: "employees", label: "Employees", icon: <IdcardOutlined /> },
     { key: "settings", label: "Settings", icon: <SettingOutlined /> },
   ];
 
@@ -525,7 +627,7 @@ const TeamAttendancePage: React.FC = () => {
                 Team Attendance
               </div>
               <div className="att-page-subtitle">
-                Live presence, monthly registers, leave approvals and shift rules for your company.
+                Live presence with Office / Remote, monthly registers, leave, employee records and office rules.
                 <span style={{ display: "block", marginTop: 4, color: "rgba(255,255,255,.45)" }}>
                   {fmtDay(todayDate, { weekday: "long", day: "numeric", month: "long" })} · Shift {settings.shift_start}–
                   {settings.shift_end} · {settings.grace_minutes}m grace · {tz}
@@ -544,10 +646,20 @@ const TeamAttendancePage: React.FC = () => {
                 </button>
               )}
               {tab === "monthly" && (
-                <button className="att-hero-btn" onClick={exportCsv} disabled={teamLoading}>
-                  <DownloadOutlined />
-                  <span className="lbl">Export CSV</span>
-                </button>
+                <>
+                  <button className="att-hero-btn" onClick={() => exportFile("xlsx")} disabled={teamLoading || !!exporting}>
+                    {exporting === "xlsx" ? <Spin size="small" /> : <FileExcelOutlined />}
+                    <span className="lbl">Excel</span>
+                  </button>
+                  <button className="att-hero-btn ghost" onClick={() => exportFile("pdf")} disabled={teamLoading || !!exporting}>
+                    {exporting === "pdf" ? <Spin size="small" /> : <FilePdfOutlined />}
+                    <span className="lbl">PDF</span>
+                  </button>
+                  <button className="att-hero-btn ghost" onClick={exportCsv} disabled={teamLoading} title="Plain CSV">
+                    <DownloadOutlined />
+                    <span className="lbl">CSV</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -601,7 +713,7 @@ const TeamAttendancePage: React.FC = () => {
       {tab === "today" && (
         <>
           <div className="att-stats-wrap" style={{ marginTop: 0 }}>
-            <div className="att-stats six">
+            <div className="att-stats seven">
               {todayCards.map((c) => (
                 <button
                   key={c.key}
@@ -617,6 +729,7 @@ const TeamAttendancePage: React.FC = () => {
                   <div className="att-stat-value" style={{ color: c.color }}>
                     {teamTodayLoading && !teamToday ? "—" : c.value}
                   </div>
+                  {c.note && <div className="att-stat-note">{c.note}</div>}
                 </button>
               ))}
             </div>
@@ -667,9 +780,20 @@ const TeamAttendancePage: React.FC = () => {
                   todayRows.map((r) => (
                     <div className="att-mobile-card" key={r.user_id}>
                       <div className="att-mobile-top">
-                        <Person id={r.user_id} name={r.name} email={r.email} />
+                        <Person id={r.user_id} name={r.name} email={r.designation || r.email} />
                         <StatusPill status={r.status} />
                       </div>
+                      {r.punch_in && r.work_mode && (
+                        <div style={{ marginTop: 6 }}>
+                          <WhereTag
+                            mode={r.work_mode}
+                            office={r.office_name}
+                            distance={r.distance_m}
+                            remoteStatus={r.remote_status}
+                            rejected={r.remote_rejected}
+                          />
+                        </div>
+                      )}
                       <div className="att-mobile-figs">
                         <div>
                           <div className="att-mobile-label">In</div>
@@ -737,6 +861,7 @@ const TeamAttendancePage: React.FC = () => {
                         <th className="tot-col" title="Half day">HD</th>
                         <th className="tot-col" title="Absent">A</th>
                         <th className="tot-col" title="Leave">LV</th>
+                        <th className="tot-col" title="Remote days">R</th>
                         <th className="tot-col" title="Hours worked">Hours</th>
                         <th className="tot-col" title="Attendance %">%</th>
                       </tr>
@@ -749,6 +874,7 @@ const TeamAttendancePage: React.FC = () => {
                           <tr key={e.user_id}>
                             <td className="name-col">
                               <Person id={e.user_id} name={e.name} email={e.email} sm />
+                              {e.employee_code && <div className="att-person-email att-code">{e.employee_code}</div>}
                             </td>
                             {monthDays.map((d) => {
                               const day = days.get(d);
@@ -771,6 +897,13 @@ const TeamAttendancePage: React.FC = () => {
                                   )}
                                   {day.late_minutes > 0 && <div>Late by {fmtMinutes(day.late_minutes)}</div>}
                                   {day.overtime_minutes > 0 && <div>Overtime {fmtMinutes(day.overtime_minutes)}</div>}
+                                  {isRemoteDay(day) && (
+                                    <div>
+                                      Remote{day.distance_m != null ? ` · ${formatDistance(day.distance_m)} from office` : ""}
+                                      {day.remote_status === "pending" ? " · waiting for approval" : ""}
+                                    </div>
+                                  )}
+                                  {day.remote_rejected && <div>Remote day rejected — not counted</div>}
                                   {day.missed_punch_out && <div>Missed punch-out (auto closed)</div>}
                                   {day.worked_on_off && <div>Worked on an off day</div>}
                                 </div>
@@ -782,7 +915,7 @@ const TeamAttendancePage: React.FC = () => {
                                   ) : (
                                     <Tooltip title={tip} mouseEnterDelay={0.15}>
                                       <div
-                                        className={`att-mcell${d === todayDate ? " today" : ""}${flagged ? " flag" : ""}`}
+                                        className={`att-mcell${d === todayDate ? " today" : ""}${flagged ? " flag" : ""}${isRemoteDay(day) ? " remote" : ""}`}
                                         style={{ background: m.bg, color: m.color, cursor: "pointer" }}
                                         onClick={() => setDetail({ name: e.name || e.email, day })}
                                       >
@@ -798,6 +931,7 @@ const TeamAttendancePage: React.FC = () => {
                             <td className="tot-col" style={{ color: "#EA580C" }}>{t.hd}</td>
                             <td className="tot-col" style={{ color: "#DC2626" }}>{t.a}</td>
                             <td className="tot-col" style={{ color: "#7C3AED" }}>{t.lv}</td>
+                            <td className="tot-col" style={{ color: "#DB2777" }}>{totalsFor(e).remote}</td>
                             <td className="tot-col" title={fmtMinutes(t.mins)}>{fmtHoursShort(t.mins) || "0"}</td>
                             <td className="tot-col">
                               <span className={`att-pct ${pctClass(t.pct)}`}>{t.pct}%</span>
@@ -822,6 +956,10 @@ const TeamAttendancePage: React.FC = () => {
                   </span>
                 );
               })}
+              <span className="att-legend-item">
+                <span className="att-mcell remote" style={{ background: "var(--muted)", width: 22, height: 18, margin: 0, fontSize: 9 }} />
+                Pink corner = worked Remote
+              </span>
             </div>
           </div>
         </div>
@@ -839,6 +977,8 @@ const TeamAttendancePage: React.FC = () => {
                   { key: "pending", label: "Pending" },
                   { key: "approved", label: "Approved" },
                   { key: "rejected", label: "Rejected" },
+                  { key: "revoked", label: "Taken back" },
+                  { key: "cancelled", label: "Cancelled" },
                   { key: undefined, label: "All" },
                 ].map((opt) => (
                   <button
@@ -878,6 +1018,14 @@ const TeamAttendancePage: React.FC = () => {
                                 Half day{leave.half_day_period ? ` · ${leave.half_day_period}` : ""}
                               </span>
                             )}
+                            {leave.type?.name && (
+                              <span className="att-mini-tag" style={{ color: leave.type.color || undefined }}>{leave.type.name}</span>
+                            )}
+                            {leave.days != null && Number(leave.days) > 0 && (
+                              <span className="att-mini-tag">
+                                {Number(leave.days)} day{Number(leave.days) === 1 ? "" : "s"}
+                              </span>
+                            )}
                           </div>
                           <div className="att-list-sub">
                             <CalendarOutlined /> {fmtDay(leave.from_date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
@@ -885,10 +1033,50 @@ const TeamAttendancePage: React.FC = () => {
                               ` – ${fmtDay(leave.to_date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}`}
                           </div>
                           <div className="att-leave-reason">{leave.reason}</div>
-                          {leave.status !== "pending" && (
+                          {(leave.status === "approved" || leave.status === "rejected") && (
                             <div className="att-list-sub" style={{ marginTop: 4 }}>
                               Reviewed by {[leave.reviewer?.first_name, leave.reviewer?.last_name].filter(Boolean).join(" ") || "—"}
                               {leave.review_note ? ` — “${leave.review_note}”` : ""}
+                            </div>
+                          )}
+                          {(leave.status === "revoked" || leave.status === "cancelled") && (
+                            <div className="att-list-sub" style={{ marginTop: 4 }}>
+                              {leave.status === "revoked" ? "Taken back" : "Cancelled"}
+                              {leave.cancel_note ? ` — “${leave.cancel_note}”` : ""}
+                            </div>
+                          )}
+                          {leave.status === "pending" && leave.manager_name && (
+                            <div className="att-list-sub" style={{ marginTop: 4 }}>
+                              Manager: {leave.manager_name}
+                            </div>
+                          )}
+                          {revokingId === leave.id && (
+                            <div className="att-reject-box">
+                              <Input
+                                size="small"
+                                placeholder="Reason (required) — they will see this"
+                                value={revokeNote}
+                                maxLength={255}
+                                onChange={(e) => setRevokeNote(e.target.value)}
+                                onPressEnter={() => handleRevoke(leave.id)}
+                                autoFocus
+                              />
+                              <button
+                                className="att-btn sm reject"
+                                disabled={revokeBusy || revokeNote.trim().length < 3}
+                                onClick={() => handleRevoke(leave.id)}
+                              >
+                                Take back leave
+                              </button>
+                              <button
+                                className="att-btn sm"
+                                onClick={() => {
+                                  setRevokingId(null);
+                                  setRevokeNote("");
+                                }}
+                              >
+                                Back
+                              </button>
                             </div>
                           )}
                           {rejectingId === leave.id && (
@@ -918,22 +1106,42 @@ const TeamAttendancePage: React.FC = () => {
                         </div>
                       </div>
                       {leave.status === "pending" && rejectingId !== leave.id && (
-                        <div className="att-leave-actions">
-                          <Popconfirm title="Approve this leave?" onConfirm={() => handleApprove(leave.id)}>
-                            <button className="att-btn sm approve" disabled={busy}>
-                              <CheckOutlined /> Approve
+                        leave.can_review === false ? (
+                          <Tooltip title={leave.review_block || "Only their manager can decide this"}>
+                            <div className="att-leave-actions">
+                              <button className="att-btn sm approve" disabled>
+                                <CheckOutlined /> Approve
+                              </button>
+                              <button className="att-btn sm reject" disabled>
+                                <CloseOutlined /> Reject
+                              </button>
+                            </div>
+                          </Tooltip>
+                        ) : (
+                          <div className="att-leave-actions">
+                            <Popconfirm title="Approve this leave?" onConfirm={() => handleApprove(leave.id)}>
+                              <button className="att-btn sm approve" disabled={busy}>
+                                <CheckOutlined /> Approve
+                              </button>
+                            </Popconfirm>
+                            <button className="att-btn sm reject" disabled={busy} onClick={() => setRejectingId(leave.id)}>
+                              <CloseOutlined /> Reject
                             </button>
-                          </Popconfirm>
-                          <button className="att-btn sm reject" disabled={busy} onClick={() => setRejectingId(leave.id)}>
-                            <CloseOutlined /> Reject
-                          </button>
-                        </div>
+                          </div>
+                        )
                       )}
                       {leave.status !== "pending" && (
-                        <span className="att-status" style={{ background: ls.bg, color: ls.color, textTransform: "capitalize" }}>
-                          <span className="att-status-dot" style={{ background: ls.color }} />
-                          {leave.status}
-                        </span>
+                        <div className="att-leave-actions">
+                          <span className="att-status" style={{ background: ls.bg, color: ls.color, textTransform: "capitalize" }}>
+                            <span className="att-status-dot" style={{ background: ls.color }} />
+                            {leave.status === "revoked" ? "taken back" : leave.status}
+                          </span>
+                          {leave.status === "approved" && leave.can_review !== false && revokingId !== leave.id && (
+                            <button className="att-btn sm" onClick={() => setRevokingId(leave.id)} title="Take back this approved leave">
+                              <RollbackOutlined /> Take back
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -954,7 +1162,9 @@ const TeamAttendancePage: React.FC = () => {
                 <div className="att-card-title">
                   Shift rules
                   <div className="att-card-sub">
-                    {formSettings.is_default ? "Using default rules — save to customise" : "Applies to every employee in the company"}
+                    {formSettings.is_default
+                      ? "Using default rules — save to customise"
+                      : "Company default — people on a named shift follow that shift instead"}
                   </div>
                 </div>
               </div>
@@ -1134,8 +1344,12 @@ const TeamAttendancePage: React.FC = () => {
               )}
             </div>
           </div>
+          <HrSetupPanels onChanged={refreshTeamData} />
         </div>
       )}
+
+      {/* ══ EMPLOYEES ═══════════════════════════════════════════════════════ */}
+      {tab === "employees" && <EmployeesTab />}
 
       <DayDetailsDrawer
         open={!!detail}

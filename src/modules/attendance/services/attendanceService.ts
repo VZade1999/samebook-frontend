@@ -10,10 +10,19 @@ export interface AttendanceSettingsPayload {
   weekly_offs?: number[];
 }
 
-export const attendanceService = {
-  punchIn: (notes?: string) => api.post("/attendance/punch-in", { notes }),
+/** Where the person is when they punch; every field is optional. */
+export interface PunchPayload {
+  notes?: string;
+  lat?: number;
+  lng?: number;
+  accuracy_m?: number;
+  remote_reason?: string;
+}
 
-  punchOut: (notes?: string) => api.post("/attendance/punch-out", { notes }),
+export const attendanceService = {
+  punchIn: (payload: PunchPayload = {}) => api.post("/attendance/punch-in", payload),
+
+  punchOut: (payload: PunchPayload = {}) => api.post("/attendance/punch-out", payload),
 
   getToday: () => api.get("/attendance/today"),
 

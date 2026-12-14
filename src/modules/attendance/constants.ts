@@ -25,6 +25,10 @@ export interface AttendanceSettings {
   weekly_offs: number[];
   shift_minutes: number;
   is_default: boolean;
+  /** The person's own shift, when they have one. */
+  shift_name?: string | null;
+  /** ALLOW / APPROVAL / BLOCK. */
+  remote_policy?: string;
 }
 
 export interface Holiday {
@@ -53,6 +57,14 @@ export interface DayStatus {
   worked_on_off: boolean;
   holiday_name: string | null;
   leave: DayLeave | null;
+  /** OFFICE / REMOTE (null = no offices set up). */
+  work_mode?: string | null;
+  /** Remote days: null (no approval needed) / pending / approved. */
+  remote_status?: string | null;
+  distance_m?: number | null;
+  office_id?: number | null;
+  /** The manager rejected this Remote day, so it doesn't count. */
+  remote_rejected?: boolean;
 }
 
 export interface AttendanceStats {
@@ -69,6 +81,7 @@ export interface AttendanceStats {
   overtime_minutes: number;
   avg_worked_minutes: number;
   attendance_percent: number;
+  remote_days?: number;
 }
 
 export interface TeamTodayRow {
@@ -83,6 +96,16 @@ export interface TeamTodayRow {
   in_progress: boolean;
   missed_punch_out: boolean;
   leave: DayLeave | null;
+  designation?: string | null;
+  department?: string | null;
+  employee_code?: string | null;
+  shift_name?: string | null;
+  work_mode?: string | null;
+  remote_status?: string | null;
+  remote_rejected?: boolean;
+  distance_m?: number | null;
+  office_name?: string | null;
+  home_office?: string | null;
 }
 
 export interface TeamTodayCounts {
@@ -95,6 +118,8 @@ export interface TeamTodayCounts {
   on_leave: number;
   half_day_leave: number;
   off: number;
+  remote?: number;
+  remote_pending?: number;
 }
 
 // ─── Defaults (mirror the backend defaults when no settings row exists) ─────
@@ -140,6 +165,8 @@ export const normalizeSettings = (raw: any): AttendanceSettings => {
     weekly_offs,
     shift_minutes: num(raw.shift_minutes, toMinutes(shift_end) - toMinutes(shift_start)),
     is_default: !!raw.is_default,
+    shift_name: typeof raw.shift_name === "string" ? raw.shift_name : null,
+    remote_policy: typeof raw.remote_policy === "string" ? raw.remote_policy : "ALLOW",
   };
 };
 

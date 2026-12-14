@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Spin, Tooltip, message } from "antd";
+import { Popconfirm, Spin, Tooltip, message } from "antd";
 import {
   CalendarOutlined,
   CheckCircleOutlined,
@@ -17,6 +17,7 @@ import {
   ScheduleOutlined,
   WarningOutlined,
   CoffeeOutlined,
+  ToolOutlined,
 } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -48,17 +49,46 @@ import {
   toMinutes,
   todayInTz,
 } from "../constants";
-import { DayDetailsDrawer, EmptyState } from "../components/AttendanceUI";
+import { DayDetailsDrawer, EmptyState, WhereTag } from "../components/AttendanceUI";
+import RemotePunchModal, { LocationCheck } from "../components/RemotePunchModal";
+import FixPunchModal from "../components/FixPunchModal";
+import LeaveBalanceCard, { BalanceRow } from "../components/LeaveBalanceCard";
+import { GeoFix, errorText, hrService } from "../services/hrService";
+import { PunchPayload } from "../services/attendanceService";
+import { getLocation } from "../utils/geo";
 import "../styles/attendance.scss";
 
 const LEAVE_STYLE: Record<string, { color: string; bg: string }> = {
   pending: { color: "#D97706", bg: "rgba(217,119,6,.13)" },
   approved: { color: "#059669", bg: "rgba(5,150,105,.13)" },
   rejected: { color: "#DC2626", bg: "rgba(220,38,38,.12)" },
+  cancelled: { color: "#64748B", bg: "rgba(100,116,139,.13)" },
+  revoked: { color: "#BE185D", bg: "rgba(190,24,93,.12)" },
 };
+
+const FIX_WINDOW_DAYS = 30;
+
+/** YYYY-MM-DD minus n days. */
+const minusDays = (ymd: string, n: number) => {
+  const d = new Date(ymd + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+};
+
+const fixPayload = (fix: GeoFix | null): PunchPayload =>
+  fix ? { lat: fix.lat, lng: fix.lng, accuracy_m: fix.accuracy_m } : {};
+
+const fmtDaysCount = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} day${n === 1 ? "" : "s"}`;
 
 const compactTime = (iso: string | null | undefined, tz: string) =>
   iso ? fmtTime(iso, tz).replace(/^0/, "").replace(" AM", "a").replace(" PM", "p") : "";
+
+/** HH:mm of an instant in the given timezone. */
+const hhmmInTz = (iso: string | null | undefined, tz: string) => {
+  if (!iso) return null;
+  const m = localMinutes(iso, tz);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
 
 /** Minutes past midnight of an instant, in the given timezone. */
 const localMinutes = (iso: string, tz: string) => {
@@ -110,10 +140,42 @@ const AttendancePage: React.FC = () => {
   // Last known status of *today* (the calendar only returns it for the current month).
   const [todayStatus, setTodayStatus] = useState<DayStatus | null>(null);
 
+  // Punch-in location check and the Remote popup.
+  const [locating, setLocating] = useState(false);
+  const [remote, setRemote] = useState<{ check: LocationCheck | null; fix: GeoFix | null; geoError: string | null } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // Leave balance, punch fixes.
+  const [balance, setBalance] = useState<{ year: number; rows: BalanceRow[]; colors: Record<number, string | null> } | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [fixes, setFixes] = useState<any[]>([]);
+  const [fixDay, setFixDay] = useState<DayStatus | null>(null);
+
+  const loadBalance = () => {
+    setBalanceLoading(true);
+    hrService
+      .balance()
+      .then((d: any) => {
+        const colors: Record<number, string | null> = {};
+        (d?.types ?? []).forEach((t: any) => (colors[Number(t.id)] = t.color ?? null));
+        setBalance({ year: d?.year ?? new Date().getFullYear(), rows: d?.balances ?? [], colors });
+      })
+      .catch(() => setBalance(null))
+      .finally(() => setBalanceLoading(false));
+  };
+  const loadFixes = () => {
+    hrService
+      .myFixes()
+      .then((rows) => setFixes(Array.isArray(rows) ? rows : []))
+      .catch(() => setFixes([]));
+  };
+
   useEffect(() => {
     dispatch(getTodayAttendance() as any);
     dispatch(getAttendanceHistory({ page: 1 }) as any);
     dispatch(getMyLeaves() as any);
+    loadBalance();
+    loadFixes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -153,17 +215,108 @@ const AttendancePage: React.FC = () => {
     return `${h}:${m}:${s}`;
   }, [isPunchedIn, today, now]);
 
-  const handlePunch = async () => {
-    const action = isPunchedIn ? punchOut(undefined) : punchIn(undefined);
-    const response = await dispatch(action as any);
+  const afterPunch = () => {
+    dispatch(getTodayAttendance() as any);
+    dispatch(getAttendanceHistory({ page: 1 }) as any);
+    dispatch(getAttendanceCalendar(month) as any);
+  };
+
+  const doPunchIn = async (fix: GeoFix | null, check: LocationCheck | null, remoteReason?: string) => {
+    const payload = fixPayload(fix);
+    if (remoteReason) payload.remote_reason = remoteReason;
+    const response = await dispatch(punchIn(payload) as any);
     if (response.meta.requestStatus === "fulfilled") {
-      message.success(isPunchedIn ? "Punched out" : "Punched in");
-      dispatch(getAttendanceHistory({ page: 1 }) as any);
-      dispatch(getAttendanceCalendar(month) as any);
+      setRemote(null);
+      message.success(
+        check?.mode === "REMOTE"
+          ? check.needs_approval
+            ? "Punched in as Remote — your manager will be asked to approve"
+            : "Punched in as Remote"
+          : check?.mode === "OFFICE" && check.office_name
+            ? `Punched in at ${check.office_name}`
+            : "Punched in",
+      );
+      afterPunch();
     } else {
-      message.error(response.payload?.message || `Failed to punch ${isPunchedIn ? "out" : "in"}`);
+      message.error(response.payload?.message || "Failed to punch in");
     }
   };
+
+  /** Where am I, and does that count as an office? Never throws. */
+  const locate = async () => {
+    const { fix, error } = await getLocation();
+    let check: LocationCheck | null = null;
+    try {
+      check = await hrService.locationCheck(fix);
+    } catch {
+      check = null; // the server decides again at punch time
+    }
+    return { fix, geoError: error, check };
+  };
+
+  const handlePunch = async () => {
+    if (isPunchedIn) {
+      // Punch-out location is a nice-to-have: short wait, never blocks.
+      setLocating(true);
+      const { fix } = await getLocation(5000);
+      setLocating(false);
+      const response = await dispatch(punchOut(fixPayload(fix)) as any);
+      if (response.meta.requestStatus === "fulfilled") {
+        message.success("Punched out");
+        afterPunch();
+      } else {
+        message.error(response.payload?.message || "Failed to punch out");
+      }
+      return;
+    }
+    setLocating(true);
+    const r = await locate();
+    setLocating(false);
+    // Office, or the company hasn't set any offices: punch straight away.
+    if (!r.check || r.check.mode !== "REMOTE") return doPunchIn(r.fix, r.check);
+    setRemote(r);
+  };
+
+  const retryLocation = async () => {
+    setRetrying(true);
+    const r = await locate();
+    setRetrying(false);
+    if (!r.check || r.check.mode !== "REMOTE") {
+      setRemote(null);
+      return doPunchIn(r.fix, r.check);
+    }
+    setRemote(r);
+  };
+
+  const cancelLeave = async (id: number) => {
+    try {
+      const res = await hrService.cancelLeave(id);
+      message.success(res?.message || "Leave cancelled");
+      dispatch(getMyLeaves() as any);
+      loadBalance();
+      dispatch(getAttendanceCalendar(month) as any);
+    } catch (e) {
+      message.error(errorText(e, "Could not cancel this leave"));
+    }
+  };
+
+  const cancelFix = async (id: number) => {
+    try {
+      const res = await hrService.cancelFix(id);
+      message.success(res?.message || "Request withdrawn");
+      loadFixes();
+    } catch (e) {
+      message.error(errorText(e, "Could not withdraw this request"));
+    }
+  };
+
+  const fixWindowStart = minusDays(todayDate, FIX_WINDOW_DAYS);
+  const canFix = (day: DayStatus | null) =>
+    !!day && day.date <= todayDate && day.date >= fixWindowStart && day.status !== "UPCOMING" && !day.in_progress;
+  const officeNames = useMemo(
+    () => new Map<number, string>((calendar?.offices ?? []).map((o: any) => [Number(o.id), o.name])),
+    [calendar],
+  );
 
   // ── Today's status pill ────────────────────────────────────────────────
   const todayPill = useMemo(() => {
@@ -191,7 +344,7 @@ const AttendancePage: React.FC = () => {
   }, [todayStatus, today, todayDate, tz, settings]);
 
   const offDays = (settings.weekly_offs || []).map((d: number) => WEEKDAYS[d]).join(", ");
-  const shiftLine = `Shift ${settings.shift_start}–${settings.shift_end} · ${settings.grace_minutes}m grace${
+  const shiftLine = `${settings.shift_name ? `${settings.shift_name} · ` : ""}${settings.shift_start}–${settings.shift_end} · ${settings.grace_minutes}m grace${
     offDays ? ` · ${offDays} off` : ""
   }`;
 
@@ -295,6 +448,15 @@ const AttendancePage: React.FC = () => {
                   <span className="dot" style={{ background: statusMeta(todayPill.status).color }} />
                   {todayPill.label}
                 </span>
+                {today?.punch_in && today?.work_mode && (
+                  <WhereTag
+                    mode={today.work_mode}
+                    office={today.office?.name ?? null}
+                    distance={today.distance_m ?? null}
+                    remoteStatus={today.remote_status}
+                    rejected={today.remote_status === "rejected"}
+                  />
+                )}
                 <span className="att-hero-chip">
                   <ClockCircleOutlined /> {shiftLine}
                 </span>
@@ -319,9 +481,9 @@ const AttendancePage: React.FC = () => {
               <button
                 className={`att-punch-btn ${isPunchedIn ? "punched" : "idle"}`}
                 onClick={handlePunch}
-                disabled={punching || todayLoading}
+                disabled={punching || todayLoading || locating}
               >
-                {punching || todayLoading ? (
+                {punching || todayLoading || locating ? (
                   <Spin size="small" style={{ filter: "invert(1) brightness(2)" }} />
                 ) : isPunchedIn ? (
                   <LogoutOutlined />
@@ -332,7 +494,11 @@ const AttendancePage: React.FC = () => {
                 {elapsed && <span className="sub">{elapsed}</span>}
               </button>
               <div className="att-punch-hint">
-                {isPunchedIn ? "Elapsed since punch-in" : `Shift starts ${settings.shift_start}`}
+                {locating
+                  ? "Checking your location…"
+                  : isPunchedIn
+                    ? "Elapsed since punch-in"
+                    : `Shift starts ${settings.shift_start}`}
               </div>
               <button className="att-hero-btn ghost" onClick={() => setLeaveModalOpen(true)}>
                 <FileTextOutlined /> Request Leave
@@ -511,6 +677,8 @@ const AttendancePage: React.FC = () => {
           </div>
 
           <div className="att-stack">
+            {balance && <LeaveBalanceCard year={balance.year} rows={balance.rows} colors={balance.colors} loading={balanceLoading} />}
+
             {/* ── My leave requests ─────────────────────────────────────── */}
             <div className="att-card">
               <div className="att-card-header">
@@ -541,20 +709,100 @@ const AttendancePage: React.FC = () => {
                                 Half day{leave.half_day_period ? ` · ${leave.half_day_period}` : ""}
                               </span>
                             )}
+                            {leave.type?.name && (
+                              <span className="att-mini-tag" style={{ color: leave.type.color || undefined }}>
+                                {leave.type.name}
+                              </span>
+                            )}
+                            {leave.days != null && leave.days > 0 && (
+                              <span className="att-mini-tag">{fmtDaysCount(Number(leave.days))}</span>
+                            )}
                           </div>
                           <div className="att-list-sub">{leave.reason}</div>
-                          {leave.review_note && <div className="att-list-sub">Note: “{leave.review_note}”</div>}
+                          {leave.review_note && (
+                            <div className="att-list-sub">
+                              {leave.reviewer_name ? `${leave.reviewer_name}: ` : "Note: "}“{leave.review_note}”
+                            </div>
+                          )}
+                          {leave.cancel_note && (
+                            <div className="att-list-sub">
+                              {leave.status === "revoked" ? "Taken back" : "Cancelled"}: “{leave.cancel_note}”
+                            </div>
+                          )}
                         </div>
-                        <span className="att-status" style={{ background: ls.bg, color: ls.color, textTransform: "capitalize" }}>
-                          <span className="att-status-dot" style={{ background: ls.color }} />
-                          {leave.status}
-                        </span>
+                        <div className="att-list-side">
+                          <span className="att-status" style={{ background: ls.bg, color: ls.color, textTransform: "capitalize" }}>
+                            <span className="att-status-dot" style={{ background: ls.color }} />
+                            {leave.status === "revoked" ? "taken back" : leave.status}
+                          </span>
+                          {leave.can_cancel && (
+                            <Popconfirm
+                              title="Cancel this leave?"
+                              description={leave.status === "approved" ? "Your manager will be told." : undefined}
+                              okText="Cancel leave"
+                              cancelText="Keep"
+                              onConfirm={() => cancelLeave(leave.id)}
+                            >
+                              <button type="button" className="att-link-btn">Cancel</button>
+                            </Popconfirm>
+                          )}
+                        </div>
                       </div>
                     );
                   })
                 )}
               </div>
             </div>
+
+            {/* ── My punch fixes ────────────────────────────────────────── */}
+            {fixes.length > 0 && (
+              <div className="att-card">
+                <div className="att-card-header">
+                  <span className="att-card-icon"><ToolOutlined /></span>
+                  <div className="att-card-title">
+                    My punch fixes
+                    <div className="att-card-sub">Open a day in the calendar to ask for a fix</div>
+                  </div>
+                  {fixes.some((f) => f.status === "pending") && (
+                    <span className="att-badge">{fixes.filter((f) => f.status === "pending").length} waiting</span>
+                  )}
+                </div>
+                <div className="att-card-body">
+                  {fixes.slice(0, 6).map((f) => {
+                    const ls = LEAVE_STYLE[f.status] || LEAVE_STYLE.pending;
+                    return (
+                      <div className="att-list-row" key={f.id}>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="att-list-title">
+                            {fmtDay(f.work_date)}
+                            <span className="att-mini-tag">
+                              {fmtTime(f.punch_in, tz)} – {fmtTime(f.punch_out, tz)}
+                            </span>
+                          </div>
+                          <div className="att-list-sub">{f.reason}</div>
+                          {f.review_note && (
+                            <div className="att-list-sub">
+                              {f.reviewer ? `${f.reviewer}: ` : "Note: "}“{f.review_note}”
+                            </div>
+                          )}
+                        </div>
+                        <div className="att-list-side">
+                          <span className="att-status" style={{ background: ls.bg, color: ls.color, textTransform: "capitalize" }}>
+                            <span className="att-status-dot" style={{ background: ls.color }} />
+                            {f.status === "pending" ? "waiting" : f.status}
+                          </span>
+                          {f.status === "pending" && (
+                            <Popconfirm title="Withdraw this fix request?" okText="Withdraw" cancelText="Keep" onConfirm={() => cancelFix(f.id)}>
+                              <button type="button" className="att-link-btn">Withdraw</button>
+                            </Popconfirm>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* ── Recent sessions ───────────────────────────────────────── */}
             <div className="att-card">
@@ -615,7 +863,41 @@ const AttendancePage: React.FC = () => {
         day={selectedDay}
         timezone={tz}
         sessions={selectedDay ? sessionsFor(selectedDay.date) : undefined}
+        officeNames={officeNames}
+        onFixPunch={
+          canFix(selectedDay)
+            ? (day) => {
+                setSelectedDay(null);
+                setFixDay(day);
+              }
+            : undefined
+        }
         onClose={() => setSelectedDay(null)}
+      />
+
+      <FixPunchModal
+        open={!!fixDay}
+        date={fixDay?.date ?? null}
+        today={todayDate}
+        initialIn={hhmmInTz(fixDay?.punch_in, tz)}
+        initialOut={hhmmInTz(fixDay?.punch_out, tz)}
+        onClose={() => setFixDay(null)}
+        onDone={() => {
+          setFixDay(null);
+          loadFixes();
+        }}
+      />
+
+      <RemotePunchModal
+        open={!!remote}
+        check={remote?.check ?? null}
+        geoError={remote?.geoError ?? null}
+        accuracy={remote?.fix?.accuracy_m ?? null}
+        busy={punching}
+        retrying={retrying}
+        onRetry={retryLocation}
+        onConfirm={(reason) => remote && doPunchIn(remote.fix, remote.check, reason)}
+        onClose={() => setRemote(null)}
       />
 
       <RequestLeaveModal
@@ -623,6 +905,7 @@ const AttendancePage: React.FC = () => {
         onClose={() => setLeaveModalOpen(false)}
         onSuccess={() => {
           dispatch(getMyLeaves() as any);
+          loadBalance();
         }}
       />
     </div>

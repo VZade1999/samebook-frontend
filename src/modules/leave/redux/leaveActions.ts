@@ -10,6 +10,7 @@ export const requestLeave = createAsyncThunk(
       reason: string;
       leave_type?: "FULL_DAY" | "HALF_DAY";
       half_day_period?: "AM" | "PM";
+      leave_type_id?: number;
     },
     { rejectWithValue },
   ) => {
