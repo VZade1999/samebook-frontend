@@ -1,709 +1,493 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Input, notification, Spin } from "antd";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Popconfirm, Spin, message } from "antd";
 import {
-  EditOutlined,
-  CloseOutlined,
-  CheckCircleFilled,
-  CameraOutlined,
-  UserOutlined,
-  MailOutlined,
-  PhoneOutlined,
-  EnvironmentOutlined,
+  AuditOutlined,
   BankOutlined,
-  IdcardOutlined,
-  SafetyCertificateOutlined,
+  CameraOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FieldTimeOutlined,
   HeartOutlined,
+  IdcardOutlined,
+  LaptopOutlined,
+  LockOutlined,
+  PhoneOutlined,
+  SafetyOutlined,
+  UserOutlined,
+  WalletOutlined,
 } from "@ant-design/icons";
 import { useDispatch, useSelector } from "react-redux";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { StatTile } from "@/modules/dashboard/components/Bits";
+import "@/modules/dashboard/styles/dashboard.scss";
+import "../profile.scss";
+import { initialsOf, standingLabel, useStanding } from "@/permissions/standing";
+import { useAccess } from "@/permissions/useAccess";
+import { useModules } from "@/session/useModules";
+import { attendanceService } from "@/modules/attendance/services/attendanceService";
+import { hrService } from "@/modules/attendance/services/hrService";
 import { getProfile, updateProfile } from "../redux/profileActions";
-import { StorageService } from "@/storage";
+import { profileService } from "../redux/profileService";
+import DetailSection, { type SectionDef } from "../components/DetailSection";
+import OverviewTab, { type LeaveRow } from "../components/OverviewTab";
+import SecurityTab from "../components/SecurityTab";
+import {
+  ACCOUNT_TYPES,
+  BLOOD,
+  GENDERS,
+  MARITAL,
+  type Me,
+  PAY_MODES,
+  RULES,
+  type Step,
+  type TabKey,
+  ago,
+  fmtDate,
+  fullName,
+  maskAadhaar,
+  maskAccount,
+  maskPan,
+  shrinkPhoto,
+  stepsFor,
+  syncHeader,
+} from "../profileFields";
 
-// ─── Design tokens ────────────────────────────────────────────────────────────
-// Same elevated-indigo system established on the Company page (--comp-*) —
-// reused here under a --prof-* prefix so both "self" pages read as one
-// consistent, premium design language.
-const GlobalStyles = () => (
-  <style>{`
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
-    :root {
-      --prof-bg: var(--background);
-      --prof-surface: var(--card);
-      --prof-border: var(--border);
-      --prof-accent: #4F46E5;
-      --prof-accent-2: #818CF8;
-      --prof-accent-light: #EEF2FF;
-      --prof-text: var(--foreground);
-      --prof-muted: var(--muted-foreground);
-      --prof-radius: 14px;
-      --prof-radius-sm: 8px;
-      --prof-shadow: 0 1px 3px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.04);
-      --prof-shadow-md: 0 4px 12px rgba(0,0,0,.08), 0 2px 4px rgba(0,0,0,.04);
-      --prof-shadow-lg: 0 24px 48px -12px rgba(30,27,75,.35);
-    }
-
-    .prof-root {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background: var(--prof-bg);
-      min-height: 100vh;
-      color: var(--prof-text);
-    }
-
-    /* ── Hero ── */
-    .prof-hero {
-      position: relative; overflow: hidden;
-      padding: 40px 28px 108px;
-      background:
-        radial-gradient(120% 140% at 12% 0%, #4338CA 0%, transparent 55%),
-        radial-gradient(90% 120% at 100% 10%, #6D28D9 0%, transparent 50%),
-        linear-gradient(160deg, #14123A 0%, #1E1B4B 45%, #2A2470 100%);
-    }
-    .prof-hero::after {
-      content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 36px;
-      background: var(--prof-bg); border-radius: 32px 32px 0 0;
-    }
-    .prof-hero-noise {
-      position: absolute; inset: 0;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
-      pointer-events: none;
-    }
-    .prof-hero-grid {
-      position: absolute; inset: 0; pointer-events: none; opacity: .35;
-      background-image:
-        linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
-      background-size: 42px 42px;
-      -webkit-mask-image: radial-gradient(70% 90% at 50% 0%, #000 30%, transparent 85%);
-              mask-image: radial-gradient(70% 90% at 50% 0%, #000 30%, transparent 85%);
-    }
-    .prof-glow { position: absolute; border-radius: 50%; filter: blur(70px); pointer-events: none; }
-    .prof-glow-1 { width: 320px; height: 320px; top: -120px; right: 8%; background: radial-gradient(circle, rgba(129,140,248,.55), transparent 70%); }
-    .prof-glow-2 { width: 260px; height: 260px; bottom: -140px; left: 4%; background: radial-gradient(circle, rgba(99,102,241,.4), transparent 70%); }
-
-    .prof-hero-inner { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; }
-    .prof-eyebrow {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase;
-      color: rgba(224,224,255,.75); margin-bottom: 14px;
-    }
-    .prof-eyebrow-dot { width: 6px; height: 6px; border-radius: 50%; background: #34D399; box-shadow: 0 0 0 4px rgba(52,211,153,.18); }
-
-    /* ── Glass identity card ── */
-    .prof-glass {
-      background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14);
-      border-radius: 20px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-      padding: 24px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
-      box-shadow: var(--prof-shadow-lg);
-    }
-    .prof-avatar-ring { position: relative; width: 84px; height: 84px; flex-shrink: 0; }
-    .prof-avatar-gradient {
-      width: 100%; height: 100%; border-radius: 20px;
-      background: linear-gradient(135deg, #818CF8, #4F46E5 60%, #C4B5FD);
-      padding: 2.5px; box-shadow: 0 8px 24px rgba(79,70,229,.45);
-    }
-    .prof-avatar-inner {
-      width: 100%; height: 100%; border-radius: 18px; background: rgba(20,18,58,.9);
-      display: flex; align-items: center; justify-content: center; overflow: hidden;
-      color: #fff; font-size: 30px; position: relative;
-    }
-    .prof-avatar-inner img { width: 100%; height: 100%; object-fit: cover; }
-    .prof-avatar-loading {
-      position: absolute; inset: 0; background: rgba(20,18,58,.7);
-      display: flex; align-items: center; justify-content: center;
-    }
-    .prof-avatar-btn {
-      position: absolute; bottom: -4px; right: -4px; width: 30px; height: 30px; border-radius: 50%;
-      background: #fff; color: var(--prof-accent); border: 3px solid #1E1B4B;
-      display: flex; align-items: center; justify-content: center; cursor: pointer;
-      font-size: 12px; transition: transform .15s;
-    }
-    .prof-avatar-btn:hover { transform: scale(1.08); }
-
-    .prof-identity-name { font-size: clamp(20px, 3.2vw, 28px); font-weight: 800; color: #fff; letter-spacing: -0.5px; }
-    .prof-identity-sub { color: rgba(224,224,255,.65); font-size: 13px; margin-top: 4px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-    .prof-identity-sub span { display: inline-flex; align-items: center; gap: 6px; }
-    .prof-role-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-    .prof-role-badge {
-      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
-      padding: 3px 10px; border-radius: 20px;
-      background: rgba(129,140,248,.2); color: #C7D2FE; border: 1px solid rgba(129,140,248,.35);
-    }
-
-    /* ── Body ── */
-    .prof-body { padding: 0 24px 40px; margin-top: -60px; position: relative; z-index: 2; max-width: 1180px; margin-left: auto; margin-right: auto; }
-
-    /* ── Completeness card ── */
-    .prof-progress-card {
-      background: var(--prof-surface); border: 1px solid var(--prof-border);
-      border-radius: var(--prof-radius); box-shadow: var(--prof-shadow-md);
-      padding: 18px 22px; margin-bottom: 20px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
-    }
-    .prof-ring-wrap { position: relative; width: 56px; height: 56px; flex-shrink: 0; }
-    .prof-ring-wrap svg { transform: rotate(-90deg); }
-    .prof-ring-track { fill: none; stroke: var(--muted); stroke-width: 5; }
-    .prof-ring-value { fill: none; stroke: url(#profRingGrad); stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
-    .prof-ring-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: var(--prof-text); }
-    .prof-progress-info { flex: 1; min-width: 200px; }
-    .prof-progress-title { font-size: 13.5px; font-weight: 700; color: var(--prof-text); }
-    .prof-progress-sub { font-size: 12px; color: var(--prof-muted); margin-top: 2px; }
-    .prof-checklist { display: flex; gap: 14px; flex-wrap: wrap; }
-    .prof-check-chip { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--prof-muted); }
-    .prof-check-chip.done { color: var(--prof-accent); }
-    .prof-check-chip .anticon { font-size: 12px; }
-
-    /* ── Grid ── */
-    .prof-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-    @media (max-width: 900px) { .prof-grid { grid-template-columns: 1fr; } }
-
-    /* ── Card ── */
-    .prof-card {
-      background: var(--prof-surface); border: 1px solid var(--prof-border);
-      border-radius: var(--prof-radius); box-shadow: var(--prof-shadow); overflow: hidden;
-      position: relative; transition: transform .18s ease, box-shadow .18s ease;
-    }
-    .prof-card:hover { transform: translateY(-2px); box-shadow: var(--prof-shadow-md); }
-    .prof-card::before {
-      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-      background: linear-gradient(90deg, var(--prof-accent), var(--prof-accent-2));
-    }
-    .prof-card-header {
-      padding: 16px 20px; border-bottom: 1px solid var(--prof-border);
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    }
-    .prof-card-title { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; color: var(--prof-text); }
-    .prof-card-title .icon {
-      width: 32px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
-      color: #fff; font-size: 14px; background: linear-gradient(135deg, var(--prof-accent), var(--prof-accent-2));
-      box-shadow: 0 4px 10px rgba(79,70,229,.35);
-    }
-    .prof-card-body { padding: 18px 20px; }
-
-    .prof-edit-btn, .prof-cancel-btn, .prof-save-btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      border-radius: var(--prof-radius-sm); font-size: 12.5px; font-weight: 700;
-      cursor: pointer; font-family: 'Inter', sans-serif; height: 32px; padding: 0 12px; border: 1px solid transparent;
-      transition: all .15s;
-    }
-    .prof-edit-btn { background: var(--prof-accent-light); color: var(--prof-accent); border-color: var(--prof-accent-light); }
-    .prof-edit-btn:hover { border-color: var(--prof-accent); }
-    .prof-cancel-btn { background: transparent; color: var(--prof-muted); }
-    .prof-cancel-btn:hover { color: #DC2626; }
-    .prof-save-btn { background: linear-gradient(135deg, var(--prof-accent), #4338CA); color: #fff; box-shadow: 0 3px 10px rgba(79,70,229,.35); }
-    .prof-save-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(79,70,229,.4); }
-    .prof-save-btn:disabled { opacity: .7; cursor: not-allowed; transform: none; }
-
-    /* ── Fields (view mode) ── */
-    .prof-fields-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 20px; }
-    .prof-fields-grid.wide { grid-template-columns: repeat(3, 1fr); }
-    @media (max-width: 560px) { .prof-fields-grid, .prof-fields-grid.wide { grid-template-columns: 1fr 1fr; } }
-    .prof-field-label {
-      font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
-      color: var(--prof-muted); margin-bottom: 4px; display: flex; align-items: center; gap: 5px;
-    }
-    .prof-field-value { font-size: 13.5px; font-weight: 600; color: var(--prof-text); }
-    .prof-field-empty { font-size: 13px; color: var(--prof-muted); font-style: italic; }
-
-    /* ── Edit mode inputs ── */
-    .prof-edit-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-    @media (max-width: 560px) { .prof-edit-grid { grid-template-columns: 1fr; } }
-    .prof-edit-grid .full { grid-column: 1 / -1; }
-    .prof-root .ant-input, .prof-root .ant-input-affix-wrapper {
-      border-radius: 8px !important; font-size: 13px !important; font-family: 'Inter', sans-serif !important;
-      background: var(--muted) !important; border-color: var(--prof-border) !important;
-    }
-    .prof-root .ant-input:focus, .prof-root .ant-input-affix-wrapper:focus {
-      border-color: var(--prof-accent) !important; box-shadow: 0 0 0 3px rgba(79,70,229,.1) !important; background: var(--prof-surface) !important;
-    }
-
-    .prof-loading { text-align: center; padding: 64px 0; color: var(--prof-muted); }
-
-    @media (max-width: 640px) {
-      .prof-hero { padding: 24px 16px 96px; }
-      .prof-body { padding: 0 16px 40px; margin-top: -52px; }
-      .prof-glass { padding: 18px; }
-    }
-  `}</style>
-);
-
-/* ─── Types ─────────────────────────────────────────────────────────────── */
-interface UserDetails {
-  firstName?: string;
-  lastName?: string;
-  email?: string;
-  phone?: string;
-
-  dateOfBirth?: string;
-  gender?: string;
-  maritalStatus?: string;
-  bloodGroup?: string;
-  permanentAddress?: string;
-
-  aadharNo?: string;
-  panNo?: string;
-  emergencyContact?: string;
-
-  bankName?: string;
-  branchName?: string;
-  accountNumber?: string;
-  accountType?: string;
-  ifscCode?: string;
-  micrCode?: string;
-  salaryPaymentMode?: string;
-
-  avatar?: string;
-  role?: string[];
-}
-
-type EditSection = "personal" | "bank" | null;
-
-const mapServerToUser = (server: any): Partial<UserDetails> => ({
-  firstName: server.first_name,
-  lastName: server.last_name,
-  email: server.email,
-  phone: server.phone,
-  dateOfBirth: server.date_of_birth,
-  gender: server.gender,
-  maritalStatus: server.marital_status,
-  bloodGroup: server.blood_group,
-  permanentAddress: server.permanent_address,
-  aadharNo: server.aadhar_no,
-  panNo: server.pan_no,
-  emergencyContact: server.emergency_contact,
-  bankName: server.bank_name,
-  branchName: server.branch_name,
-  accountNumber: server.account_number,
-  accountType: server.account_type,
-  ifscCode: server.ifsc_code,
-  micrCode: server.micr_code,
-  salaryPaymentMode: server.salary_payment_mode,
-  avatar: server.avatar,
-});
-
-const PERSONAL_FIELDS: (keyof UserDetails)[] = [
-  "firstName",
-  "lastName",
-  "phone",
-  "dateOfBirth",
-  "gender",
-  "maritalStatus",
-  "bloodGroup",
-  "permanentAddress",
-  "aadharNo",
-  "panNo",
-  "emergencyContact",
+const TABS: { key: TabKey; label: string; short: string; icon: React.ReactNode }[] = [
+  { key: "overview", label: "Overview", short: "Overview", icon: <UserOutlined /> },
+  { key: "personal", label: "Personal", short: "Personal", icon: <IdcardOutlined /> },
+  { key: "bank", label: "Bank & salary", short: "Bank", icon: <BankOutlined /> },
+  { key: "security", label: "Password & devices", short: "Security", icon: <LockOutlined /> },
 ];
 
-const BANK_FIELDS: (keyof UserDetails)[] = [
-  "bankName",
-  "branchName",
-  "accountNumber",
-  "accountType",
-  "ifscCode",
-  "micrCode",
-  "salaryPaymentMode",
-];
-
-const toServerPayload = (draft: Partial<UserDetails>, keys: (keyof UserDetails)[]) => {
-  const keyMap: Record<string, string> = {
-    firstName: "first_name",
-    lastName: "last_name",
-    phone: "phone",
-    dateOfBirth: "date_of_birth",
-    gender: "gender",
-    maritalStatus: "marital_status",
-    bloodGroup: "blood_group",
-    permanentAddress: "permanent_address",
-    aadharNo: "aadhar_no",
-    panNo: "pan_no",
-    emergencyContact: "emergency_contact",
-    bankName: "bank_name",
-    branchName: "branch_name",
-    accountNumber: "account_number",
-    accountType: "account_type",
-    ifscCode: "ifsc_code",
-    micrCode: "micr_code",
-    salaryPaymentMode: "salary_payment_mode",
-  };
-  const payload: Record<string, any> = {};
-  keys.forEach((key) => {
-    const value = draft[key];
-    if (value !== undefined && value !== "") payload[keyMap[key]] = value;
-  });
-  return payload;
+const SECTIONS: Record<string, SectionDef> = {
+  about: {
+    key: "about",
+    title: "About you",
+    sub: "Your name as it should appear on documents",
+    icon: <UserOutlined />,
+    tint: "var(--db-s1)",
+    fields: [
+      { key: "first_name", label: "First name", required: true, rules: [RULES.max(100)] },
+      { key: "last_name", label: "Last name", rules: [RULES.max(100)] },
+      { key: "date_of_birth", label: "Date of birth", kind: "date" },
+      { key: "gender", label: "Gender", kind: "select", options: GENDERS },
+      { key: "marital_status", label: "Marital status", kind: "select", options: MARITAL },
+      { key: "blood_group", label: "Blood group", kind: "select", options: BLOOD },
+    ],
+  },
+  contact: {
+    key: "contact",
+    title: "Contact & IDs",
+    sub: "Numbers are hidden until you press the eye",
+    icon: <PhoneOutlined />,
+    tint: "var(--db-s3)",
+    fields: [
+      { key: "phone", label: "Phone", rules: [RULES.phone], placeholder: "98765 43210", inputMode: "tel" },
+      { key: "emergency_contact", label: "Emergency contact", rules: [RULES.max(50)], placeholder: "Name – phone", help: "Who should we call if something happens to you?" },
+      { key: "permanent_address", label: "Permanent address", kind: "textarea", full: true, placeholder: "House, street, city, PIN" },
+      { key: "aadhar_no", label: "Aadhaar number", rules: [RULES.aadhaar], mask: maskAadhaar, placeholder: "1234 5678 9012", inputMode: "numeric" },
+      { key: "pan_no", label: "PAN", rules: [RULES.pan], mask: maskPan, upper: true, placeholder: "ABCDE1234F" },
+    ],
+  },
+  bank: {
+    key: "bank",
+    title: "Salary account",
+    sub: "Where your company pays your salary",
+    icon: <BankOutlined />,
+    tint: "var(--db-s4)",
+    fields: [
+      { key: "account_number", label: "Account number", rules: [RULES.account], mask: maskAccount, confirm: true, inputMode: "numeric" },
+      { key: "ifsc_code", label: "IFSC code", rules: [RULES.ifsc], upper: true, placeholder: "SBIN0001234", help: "Printed on your cheque book or passbook" },
+      { key: "bank_name", label: "Bank name", rules: [RULES.max(150)], placeholder: "State Bank of India" },
+      { key: "branch_name", label: "Branch", rules: [RULES.max(150)] },
+      { key: "account_type", label: "Account type", kind: "select", options: ACCOUNT_TYPES },
+      { key: "micr_code", label: "MICR code", rules: [RULES.micr], placeholder: "9 digits", inputMode: "numeric" },
+      { key: "salary_payment_mode", label: "Salary paid by", kind: "select", options: PAY_MODES },
+    ],
+  },
 };
 
-/* ─── Field components ──────────────────────────────────────────────────────
-   Hoisted to module scope (not defined inside Profile's render body) — a
-   component defined inside another component's function body is recreated
-   as a brand-new type on every render, so React unmounts/remounts the
-   underlying <Input> DOM node on every keystroke, dropping focus after each
-   character typed. Hoisting fixes that; state is passed in explicitly. ── */
-const Field = ({ label, value, icon }: { label: string; value?: string; icon?: React.ReactNode }) => (
-  <div>
-    <div className="prof-field-label">{icon}{label}</div>
-    <div className={value ? "prof-field-value" : "prof-field-empty"}>{value || "Not set"}</div>
-  </div>
-);
+const isTab = (v: string | null): v is TabKey => !!v && TABS.some((t) => t.key === v);
 
-const EditField = ({
-  label,
-  field,
-  full,
-  type = "text",
-  draft,
-  setDraft,
-}: {
-  label: string;
-  field: keyof UserDetails;
-  full?: boolean;
-  type?: string;
-  draft: Partial<UserDetails>;
-  setDraft: React.Dispatch<React.SetStateAction<Partial<UserDetails>>>;
-}) => (
-  <div className={full ? "full" : ""}>
-    <div className="prof-field-label">{label}</div>
-    {type === "textarea" ? (
-      <Input.TextArea
-        rows={3}
-        value={(draft[field] as string) || ""}
-        onChange={(e) => setDraft((d) => ({ ...d, [field]: e.target.value }))}
-      />
-    ) : (
-      <Input
-        type={type}
-        value={(draft[field] as string) || ""}
-        onChange={(e) => setDraft((d) => ({ ...d, [field]: e.target.value }))}
-        placeholder={label}
-      />
-    )}
-  </div>
-);
-
-/* ─── Component ─────────────────────────────────────────────────────────── */
 const Profile = () => {
   const dispatch = useDispatch();
-  const storageService = new StorageService();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const tab: TabKey = isTab(params.get("tab")) ? (params.get("tab") as TabKey) : "overview";
+  const setTab = useCallback(
+    (t: TabKey) => {
+      const next = new URLSearchParams(params);
+      if (t === "overview") next.delete("tab");
+      else next.set("tab", t);
+      setParams(next, { replace: true });
+    },
+    [params, setParams],
+  );
 
-  const cached = storageService.getItem(StorageService.STORAGE_KEYS.USER_DETAILS) ?? "{}";
-  const initial: UserDetails = JSON.parse(cached);
+  const profileState = useSelector((s: any) => s.profile);
+  const me: Me | null = profileState?.data ?? null;
+  const saving: boolean = !!profileState?.saving;
+  const standing = useStanding();
+  const { can } = useAccess();
+  const { hasModule } = useModules();
+  const attendanceOn = hasModule("attendance") && can("attendance.view");
 
-  const [user, setUser] = useState<UserDetails>(initial);
-  const [editing, setEditing] = useState<EditSection>(null);
-  const [draft, setDraft] = useState<Partial<UserDetails>>({});
-  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<{ url: string; busy: boolean } | null>(null);
+  const [leave, setLeave] = useState<{ year: number; rows: LeaveRow[]; colors: Record<number, string | null> } | null>(null);
+  const [today, setToday] = useState<any | undefined>(undefined);
+  const [waiting, setWaiting] = useState<number | null>(null);
+  const [devices, setDevices] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-
-  const profileState = useSelector((state: any) => state.profile);
-  const loading = profileState?.loading || false;
-  const saving = profileState?.saving || false;
 
   useEffect(() => {
     dispatch(getProfile() as any);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [dispatch]);
 
   useEffect(() => {
-    if (profileState?.data) {
-      const merged = { ...user, ...mapServerToUser(profileState.data) };
-      setUser(merged);
-      // Cache everything except the (potentially large) base64 avatar, to
-      // keep this a small, fast-loading "am I authenticated" snapshot.
-      const { avatar, ...cacheable } = merged;
-      storageService.setItem(
-        StorageService.STORAGE_KEYS.USER_DETAILS,
-        JSON.stringify(cacheable),
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileState?.data]);
+    if (me) syncHeader(me);
+  }, [me]);
 
-  const done = {
-    account: true,
-    photo: !!user.avatar,
-    personal: !!(user.firstName && user.phone),
-    address: !!user.permanentAddress,
-    bank: !!user.bankName,
-  };
-  const WEIGHTS: Record<string, number> = { account: 15, photo: 15, personal: 20, address: 20, bank: 30 };
-  const totalPct = Object.entries(done).reduce(
-    (sum, [key, isDone]) => sum + (isDone ? WEIGHTS[key] : 0),
-    0,
+  // Extras for tiles and the Overview — each one is optional.
+  useEffect(() => {
+    profileService
+      .sessions()
+      .then((d) => setDevices(d?.sessions?.length ?? 0))
+      .catch(() => setDevices(null));
+    if (!attendanceOn) return;
+    hrService
+      .balance()
+      .then((d: any) => {
+        const colors: Record<number, string | null> = {};
+        (d?.types ?? []).forEach((t: any) => (colors[Number(t.id)] = t.color ?? null));
+        setLeave({ year: d?.year ?? new Date().getFullYear(), rows: d?.balances ?? [], colors });
+      })
+      .catch(() => setLeave(null));
+    attendanceService
+      .getToday()
+      .then((r: any) => setToday(r?.data?.data ?? null))
+      .catch(() => setToday(undefined));
+    hrService
+      .approvals()
+      .then((d: any) => setWaiting(d?.scope?.can_approve ? Number(d?.counts?.total ?? 0) : null))
+      .catch(() => setWaiting(null));
+  }, [attendanceOn]);
+
+  const save = useCallback(
+    async (changes: Record<string, string | null>): Promise<boolean> => {
+      const res: any = await dispatch(updateProfile(changes) as any);
+      if (res.meta?.requestStatus === "fulfilled") {
+        message.success("Saved");
+        return true;
+      }
+      message.error({ content: res.payload?.message || "Couldn't save — please try again", duration: 6 });
+      return false;
+    },
+    [dispatch],
   );
 
-  const RADIUS = 24;
-  const CIRC = 2 * Math.PI * RADIUS;
-  const ringOffset = CIRC - (totalPct / 100) * CIRC;
+  const steps = useMemo(() => (me ? stepsFor(me) : []), [me]);
+  const doneCount = steps.filter((s) => s.done).length;
+  const pct = steps.length ? Math.round((doneCount / steps.length) * 100) : 0;
+  const firstMissing = steps.find((s) => !s.done);
 
-  const startEdit = (section: EditSection) => {
-    setEditing(section);
-    setDraft({ ...user });
-  };
-  const cancelEdit = () => {
-    setEditing(null);
-    setDraft({});
-  };
-
-  const saveSection = async (section: EditSection) => {
-    const keys = section === "personal" ? PERSONAL_FIELDS : BANK_FIELDS;
-    const payload = toServerPayload(draft, keys);
-    try {
-      const response = await dispatch(updateProfile(payload) as any);
-      if (response.meta.requestStatus === "fulfilled") {
-        notification.success({ message: "Changes saved" });
-        setEditing(null);
-      } else {
-        notification.error({
-          message: "Couldn't save changes",
-          description: response.payload?.message || "Please try again.",
-        });
-      }
-    } catch {
-      notification.error({ message: "Couldn't save changes" });
+  const goStep = (s: Step) => {
+    if (s.section === "photo") {
+      fileRef.current?.click();
+      return;
     }
+    setTab(s.tab);
+    setEditing(s.section);
+    window.setTimeout(() => document.getElementById(`mp-sec-${s.section}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
 
-  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // ── Photo ──
+  const pickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      notification.error({ message: "Only JPG, PNG, or WEBP allowed" });
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) && !/\.(jpe?g|png|webp)$/i.test(file.name)) {
+      message.error("Please pick a JPG, PNG or WEBP photo");
       return;
     }
-    if (file.size > 3 * 1024 * 1024) {
-      notification.error({ message: "Image must be under 3MB" });
+    if (file.size > 15 * 1024 * 1024) {
+      message.error("That photo is over 15 MB — please pick a smaller one");
       return;
     }
-    const base64: string = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-
-    setAvatarSaving(true);
     try {
-      const response = await dispatch(updateProfile({ avatar: base64 }) as any);
-      if (response.meta.requestStatus === "fulfilled") {
-        notification.success({ message: "Photo updated" });
-      } else {
-        notification.error({
-          message: "Couldn't update photo",
-          description: response.payload?.message || "Please try again.",
-        });
-      }
-    } finally {
-      setAvatarSaving(false);
+      setPhoto({ url: await shrinkPhoto(file), busy: false });
+    } catch (err: any) {
+      message.error(err?.message || "Couldn't read that photo");
     }
   };
+  const acceptPhoto = async () => {
+    if (!photo) return;
+    setPhoto({ ...photo, busy: true });
+    const ok = await save({ avatar: photo.url } as any);
+    if (ok) setPhoto(null);
+    else setPhoto({ ...photo, busy: false });
+  };
+  const removePhoto = () => save({ avatar: null } as any);
 
-  const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "—";
-
-  if (loading && !profileState?.data) {
+  if (!me) {
     return (
-      <div className="prof-root">
-        <GlobalStyles />
-        <div className="prof-loading"><Spin size="large" /></div>
+      <div className="db-root mp-root">
+        {profileState?.loading || !profileState?.error ? (
+          <>
+            <div className="db-hero skeleton" />
+            <div className="mp-center tall"><Spin size="large" /></div>
+          </>
+        ) : (
+          <div className="db-banner-error">
+            Couldn't load your profile. <button onClick={() => dispatch(getProfile() as any)}>Try again</button>
+          </div>
+        )}
       </div>
     );
   }
 
+  const name = fullName(me) || me.email || "You";
+  const w = me.work;
+  const roleText = standingLabel(standing);
+  const jobLine = [w?.designation, w?.department].filter(Boolean).join(" · ");
+  const sinceDate = w?.employee?.joining_date || me.created_at;
+
+  const todayTile = (() => {
+    if (today === undefined) return { value: "—", sub: "Couldn't check" };
+    if (!today?.punch_in) return { value: "Not in", sub: "You haven't punched in today" };
+    const t = new Date(today.punch_in).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    if (!today.punch_out) return { value: `In ${t}`, sub: "Working now" };
+    const out = new Date(today.punch_out).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    return { value: "Done", sub: `${t} – ${out}` };
+  })();
+  const leaveLeft = leave?.rows.reduce((sum, r) => sum + (r.is_paid && r.available !== null ? r.available : 0), 0) ?? 0;
+
   return (
-    <div className="prof-root">
-      <GlobalStyles />
-
+    <div className="db-root mp-root">
       {/* ── Hero ── */}
-      <div className="prof-hero">
-        <div className="prof-hero-grid" />
-        <div className="prof-glow prof-glow-1" />
-        <div className="prof-glow prof-glow-2" />
-        <div className="prof-hero-noise" />
-
-        <div className="prof-hero-inner">
-          <div className="prof-eyebrow">
-            <span className="prof-eyebrow-dot" />
-            My Profile
-          </div>
-
-          <div className="prof-glass">
-            <div className="prof-avatar-ring">
-              <div className="prof-avatar-gradient">
-                <div className="prof-avatar-inner">
-                  {user.avatar ? <img src={user.avatar} alt="avatar" /> : <UserOutlined />}
-                  {avatarSaving && (
-                    <div className="prof-avatar-loading"><Spin size="small" /></div>
-                  )}
-                </div>
-              </div>
-              <div className="prof-avatar-btn" onClick={() => fileRef.current?.click()}>
-                <CameraOutlined />
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style={{ display: "none" }}
-                onChange={handleAvatarFile}
-              />
+      <div className="db-hero">
+        <div className="db-hero-orb a" />
+        <div className="db-hero-orb b" />
+        <div className="db-hero-grid" />
+        <div className="db-hero-inner">
+          <div className="db-hero-left">
+            <div className="db-hero-eyebrow">
+              My profile
+              {w?.company && <span className="db-hero-company">{w.company}</span>}
             </div>
-
-            <div style={{ minWidth: 0 }}>
-              <div className="prof-identity-name">{fullName}</div>
-              <div className="prof-identity-sub">
-                {user.email && <span><MailOutlined /> {user.email}</span>}
-                {user.phone && <span><PhoneOutlined /> {user.phone}</span>}
+            <div className="mp-id">
+              <div className="mp-photo">
+                <button type="button" className="mp-photo-btn" onClick={() => fileRef.current?.click()} aria-label={me.avatar ? "Change photo" : "Add a photo"}>
+                  {me.avatar ? <img src={me.avatar} alt="" /> : <span className="mp-initials">{initialsOf(name)}</span>}
+                  <span className="mp-photo-cam">
+                    <CameraOutlined />
+                  </span>
+                </button>
+                {me.avatar && (
+                  <Popconfirm title="Remove your photo?" okText="Remove" onConfirm={removePhoto}>
+                    <button type="button" className="mp-photo-remove" aria-label="Remove photo">
+                      <DeleteOutlined />
+                    </button>
+                  </Popconfirm>
+                )}
+                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={pickPhoto} />
               </div>
-              {!!user.role?.length && (
-                <div className="prof-role-row">
-                  {user.role.map((r, i) => (
-                    <span key={i} className="prof-role-badge">{r}</span>
-                  ))}
+              <div className="mp-id-text">
+                <div className="db-hero-title mp-name">{name}</div>
+                <div className="db-hero-sub">{jobLine || me.email}</div>
+                <div className="mp-chips">
+                  <span className="mp-chip">{roleText}</span>
+                  {w?.employee?.employee_code && <span className="mp-chip mono">{w.employee.employee_code}</span>}
+                  {w?.manager && <span className="mp-chip">Reports to {w.manager.name}</span>}
                 </div>
-              )}
+              </div>
+            </div>
+          </div>
+          <div className="db-hero-right">
+            <div className="db-hero-meter">
+              <div className="db-hero-meter-top">
+                <span className="db-hero-meter-label">Profile filled</span>
+                <b>{pct}%</b>
+              </div>
+              <div className="db-hero-track" role="img" aria-label={`${doneCount} of ${steps.length} profile items filled`}>
+                <span style={{ width: `${pct}%` }} />
+              </div>
+              <div className="db-hero-meter-foot">
+                <span>{doneCount} of {steps.length} done</span>
+                <span>{firstMissing ? `Next: ${firstMissing.label}` : "All set"}</span>
+              </div>
+            </div>
+            <div className="db-hero-stats">
+              <div className="db-hero-stat">
+                <b>{fmtDate(sinceDate) || "—"}</b>
+                <span>{w?.employee?.joining_date ? "Joined" : "Member since"}</span>
+              </div>
+              <div className="db-hero-stat">
+                <b>{me.last_login ? ago(me.last_login) : "—"}</b>
+                <span>Last login</span>
+              </div>
+            </div>
+            <div className="db-hero-btns">
+              <button type="button" className="db-btn glass" onClick={() => setTab("security")}>
+                <LockOutlined /> Password
+              </button>
+              <button type="button" className="db-btn white" onClick={() => (firstMissing ? goStep(firstMissing) : (setTab("personal"), setEditing("about")))}>
+                <EditOutlined /> {firstMissing ? "Finish profile" : "Edit details"}
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── Body ── */}
-      <div className="prof-body">
-        <div className="prof-progress-card">
-          <div className="prof-ring-wrap">
-            <svg width="56" height="56" viewBox="0 0 56 56">
-              <defs>
-                <linearGradient id="profRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#4F46E5" />
-                  <stop offset="100%" stopColor="#818CF8" />
-                </linearGradient>
-              </defs>
-              <circle className="prof-ring-track" cx="28" cy="28" r={RADIUS} />
-              <circle
-                className="prof-ring-value"
-                cx="28" cy="28" r={RADIUS}
-                strokeDasharray={CIRC}
-                strokeDashoffset={ringOffset}
-              />
-            </svg>
-            <div className="prof-ring-text">{totalPct}%</div>
-          </div>
-          <div className="prof-progress-info">
-            <div className="prof-progress-title">Profile completeness</div>
-            <div className="prof-progress-sub">
-              {totalPct >= 100 ? "Your profile is fully filled out." : "Fill in the remaining details below."}
-            </div>
-          </div>
-          <div className="prof-checklist">
-            {[
-              { key: "account", label: "Account", icon: <UserOutlined /> },
-              { key: "photo", label: "Photo", icon: <CameraOutlined /> },
-              { key: "personal", label: "Personal", icon: <IdcardOutlined /> },
-              { key: "address", label: "Address", icon: <EnvironmentOutlined /> },
-              { key: "bank", label: "Bank", icon: <BankOutlined /> },
-            ].map((item) => (
-              <span key={item.key} className={`prof-check-chip${(done as any)[item.key] ? " done" : ""}`}>
-                {(done as any)[item.key] ? <CheckCircleFilled /> : item.icon}
-                {item.label}
-              </span>
+      {/* ── Tiles ── */}
+      <div className="db-tiles mp-tiles">
+        <StatTile
+          index={0}
+          icon={<CheckCircleOutlined />}
+          label="Profile filled"
+          value={`${pct}%`}
+          tint="var(--db-s3)"
+          sub={firstMissing ? `${steps.length - doneCount} left · next: ${firstMissing.label}` : "Nothing missing"}
+          onClick={firstMissing ? () => goStep(firstMissing) : undefined}
+        />
+        {attendanceOn && (
+          <StatTile index={1} icon={<FieldTimeOutlined />} label="Today" value={todayTile.value} tint="var(--db-s1)" sub={todayTile.sub} onClick={() => navigate("/app/attendance")} />
+        )}
+        {attendanceOn && leave && leave.rows.length > 0 && (
+          <StatTile
+            index={2}
+            icon={<WalletOutlined />}
+            label="Paid leave left"
+            value={`${Number.isInteger(leaveLeft) ? leaveLeft : leaveLeft.toFixed(1)} days`}
+            tint="var(--db-s4)"
+            sub={`${leave.rows.length} kind${leave.rows.length === 1 ? "" : "s"} of leave · ${leave.year}`}
+            onClick={() => navigate("/app/attendance")}
+          />
+        )}
+        {waiting !== null && (
+          <StatTile index={3} icon={<AuditOutlined />} label="Waiting for you" value={String(waiting)} tint="var(--db-s2)" sub={waiting ? "leave, fixes or Remote days" : "Nothing to approve"} onClick={() => navigate("/app/attendance/approvals")} />
+        )}
+        <StatTile
+          index={4}
+          icon={<LaptopOutlined />}
+          label="Signed in on"
+          value={devices === null ? "—" : `${devices} device${devices === 1 ? "" : "s"}`}
+          tint="var(--db-s7)"
+          sub="See or log out devices"
+          onClick={() => setTab("security")}
+        />
+      </div>
+
+      {/* ── Tabs ── */}
+      <div className="db-filter mp-tabs" role="tablist" aria-label="Profile sections">
+        <div className="db-presets">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              className={`db-preset${tab === t.key ? " active" : ""}`}
+              onClick={() => {
+                setTab(t.key);
+                setEditing(null);
+              }}
+            >
+              <span className="mp-tab-icon">{t.icon}</span>
+              <span className="mp-tab-label">{t.label}</span>
+              <span className="mp-tab-short">{t.short}</span>
+            </button>
+          ))}
+        </div>
+        <span className="mp-tabs-hint">
+          <SafetyOutlined /> Only you and your company's HR/Admin use these details
+        </span>
+      </div>
+
+      <div className="db-main" role="tabpanel">
+        {tab === "overview" && (
+          <OverviewTab
+            me={me}
+            steps={steps}
+            onStep={goStep}
+            onTab={setTab}
+            leave={attendanceOn ? leave : null}
+            links={{ attendance: attendanceOn, approvals: waiting, tasks: hasModule("tasks") && can("tasks.view") }}
+          />
+        )}
+
+        {tab === "personal" && (
+          <div className="db-row">
+            {(["about", "contact"] as const).map((k) => (
+              <div key={k} id={`mp-sec-${k}`} className="db-cell" style={{ gridColumn: "span 6" }}>
+                <DetailSection
+                  def={
+                    k === "contact"
+                      ? { ...SECTIONS.contact, locked: [{ label: "Login email", value: me.email || "—", hint: "Ask your Admin to change it" }] }
+                      : SECTIONS.about
+                  }
+                  me={me}
+                  editing={editing === k}
+                  onEdit={(open) => setEditing(open ? k : null)}
+                  onSave={save}
+                  saving={saving}
+                />
+              </div>
             ))}
           </div>
-        </div>
+        )}
 
-        <div className="prof-grid">
-          {/* Personal Info */}
-          <div className="prof-card" style={{ gridColumn: "1 / -1" }}>
-            <div className="prof-card-header">
-              <div className="prof-card-title"><span className="icon"><IdcardOutlined /></span>Personal Info</div>
-              {editing === "personal" ? (
-                <button className="prof-cancel-btn" onClick={cancelEdit}><CloseOutlined /> Cancel</button>
-              ) : (
-                <button className="prof-edit-btn" onClick={() => startEdit("personal")}><EditOutlined /> Edit</button>
-              )}
+        {tab === "bank" && (
+          <div className="db-row">
+            <div id="mp-sec-bank" className="db-cell" style={{ gridColumn: "span 7" }}>
+              <DetailSection def={SECTIONS.bank} me={me} editing={editing === "bank"} onEdit={(open) => setEditing(open ? "bank" : null)} onSave={save} saving={saving} />
             </div>
-            <div className="prof-card-body">
-              {editing === "personal" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                  <div className="prof-edit-grid">
-                    <EditField label="First Name" field="firstName" draft={draft} setDraft={setDraft} />
-                    <EditField label="Last Name" field="lastName" draft={draft} setDraft={setDraft} />
-                    <EditField label="Phone" field="phone" draft={draft} setDraft={setDraft} />
-                    <EditField label="Date of Birth" field="dateOfBirth" type="date" draft={draft} setDraft={setDraft} />
-                    <EditField label="Gender" field="gender" draft={draft} setDraft={setDraft} />
-                    <EditField label="Marital Status" field="maritalStatus" draft={draft} setDraft={setDraft} />
-                    <EditField label="Blood Group" field="bloodGroup" draft={draft} setDraft={setDraft} />
-                    <EditField label="Aadhar Number" field="aadharNo" draft={draft} setDraft={setDraft} />
-                    <EditField label="PAN Number" field="panNo" draft={draft} setDraft={setDraft} />
-                    <EditField label="Emergency Contact" field="emergencyContact" draft={draft} setDraft={setDraft} />
-                    <EditField label="Permanent Address" field="permanentAddress" type="textarea" full draft={draft} setDraft={setDraft} />
-                  </div>
-                  <div>
-                    <button className="prof-save-btn" disabled={saving} onClick={() => saveSection("personal")}>
-                      {saving ? <Spin size="small" /> : null}
-                      Save Changes
-                    </button>
-                  </div>
+            <div className="db-cell" style={{ gridColumn: "span 5" }}>
+              <section className="db-card mp-tip">
+                <div className="db-card-body">
+                  <h4>
+                    <HeartOutlined /> Before you save
+                  </h4>
+                  <ul>
+                    <li>Use an account in <b>your own name</b> — salary to someone else's account can bounce.</li>
+                    <li>The <b>IFSC</b> is 11 characters and the 5th is always a zero, like SBIN<b>0</b>001234.</li>
+                    <li>You'll be asked to type a new account number twice, so a typo can't send money to the wrong place.</li>
+                    <li>Numbers stay hidden on screen until you press the eye, so it's safe to open this in a meeting.</li>
+                  </ul>
                 </div>
-              ) : (
-                <div className="prof-fields-grid wide">
-                  <Field label="Email" value={user.email} icon={<MailOutlined />} />
-                  <Field label="Phone" value={user.phone} icon={<PhoneOutlined />} />
-                  <Field label="Date of Birth" value={user.dateOfBirth} />
-                  <Field label="Gender" value={user.gender} />
-                  <Field label="Marital Status" value={user.maritalStatus} />
-                  <Field label="Blood Group" value={user.bloodGroup} icon={<HeartOutlined />} />
-                  <Field label="Aadhar No" value={user.aadharNo} icon={<SafetyCertificateOutlined />} />
-                  <Field label="PAN No" value={user.panNo} icon={<SafetyCertificateOutlined />} />
-                  <Field label="Emergency Contact" value={user.emergencyContact} />
-                  <div style={{ gridColumn: "1 / -1" }}>
-                    <Field label="Permanent Address" value={user.permanentAddress} icon={<EnvironmentOutlined />} />
-                  </div>
-                </div>
-              )}
+              </section>
             </div>
           </div>
+        )}
 
-          {/* Bank & Salary */}
-          <div className="prof-card" style={{ gridColumn: "1 / -1" }}>
-            <div className="prof-card-header">
-              <div className="prof-card-title"><span className="icon"><BankOutlined /></span>Bank & Salary Details</div>
-              {editing === "bank" ? (
-                <button className="prof-cancel-btn" onClick={cancelEdit}><CloseOutlined /> Cancel</button>
-              ) : (
-                <button className="prof-edit-btn" onClick={() => startEdit("bank")}><EditOutlined /> Edit</button>
-              )}
-            </div>
-            <div className="prof-card-body">
-              {editing === "bank" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                  <div className="prof-edit-grid">
-                    <EditField label="Bank Name" field="bankName" draft={draft} setDraft={setDraft} />
-                    <EditField label="Branch Name" field="branchName" draft={draft} setDraft={setDraft} />
-                    <EditField label="Account Number" field="accountNumber" draft={draft} setDraft={setDraft} />
-                    <EditField label="Account Type" field="accountType" draft={draft} setDraft={setDraft} />
-                    <EditField label="IFSC Code" field="ifscCode" draft={draft} setDraft={setDraft} />
-                    <EditField label="MICR Code" field="micrCode" draft={draft} setDraft={setDraft} />
-                    <EditField label="Salary Payment Mode" field="salaryPaymentMode" draft={draft} setDraft={setDraft} />
-                  </div>
-                  <div>
-                    <button className="prof-save-btn" disabled={saving} onClick={() => saveSection("bank")}>
-                      {saving ? <Spin size="small" /> : null}
-                      Save Changes
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="prof-fields-grid wide">
-                  <Field label="Bank Name" value={user.bankName} />
-                  <Field label="Branch Name" value={user.branchName} />
-                  <Field label="Account Number" value={user.accountNumber} />
-                  <Field label="Account Type" value={user.accountType} />
-                  <Field label="IFSC Code" value={user.ifscCode} />
-                  <Field label="MICR Code" value={user.micrCode} />
-                  <Field label="Salary Payment Mode" value={user.salaryPaymentMode} />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        {tab === "security" && <SecurityTab me={me} onDevices={setDevices} />}
       </div>
+
+      <Modal
+        open={!!photo}
+        title="Your new photo"
+        onCancel={() => setPhoto(null)}
+        destroyOnHidden
+        footer={null}
+        width={360}
+        rootClassName="mp-portal"
+      >
+        {photo && (
+          <div className="mp-photo-preview">
+            <img src={photo.url} alt="Preview" />
+            <p>We cut it to a square from the middle and made it small so pages load fast.</p>
+            <div className="mp-form-foot center">
+              <button type="button" className="mp-btn primary" disabled={photo.busy} onClick={acceptPhoto}>
+                {photo.busy ? "Saving…" : "Use this photo"}
+              </button>
+              <button type="button" className="mp-btn ghost" disabled={photo.busy} onClick={() => fileRef.current?.click()}>
+                Pick another
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

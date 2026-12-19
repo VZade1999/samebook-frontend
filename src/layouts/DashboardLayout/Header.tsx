@@ -28,6 +28,18 @@ const HeaderBar = ({ onMenuClick }: HeaderBarProps) => {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const storageService = new StorageService();
+  // The Profile page saves name/photo and fires this event so the header redraws at once.
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    window.addEventListener("samebook:profile", redraw);
+    return () => window.removeEventListener("samebook:profile", redraw);
+  }, []);
+  let avatarSrc: string | undefined;
+  try {
+    avatarSrc = sessionStorage.getItem("user_avatar") || undefined;
+  } catch {
+    avatarSrc = undefined;
+  }
 
   const handleLogout = () => {
     dispatch(logout());
@@ -96,6 +108,7 @@ const HeaderBar = ({ onMenuClick }: HeaderBarProps) => {
         <Dropdown menu={{ items }} placement="bottomRight" trigger={["click"]}>
           <button className="profile-btn">
             <Avatar
+              src={avatarSrc}
               icon={<UserOutlined />}
               size={30}
               style={{ background: "#e69138", flexShrink: 0 }}
