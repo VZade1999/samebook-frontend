@@ -4,6 +4,10 @@ import { Checkbox, InputNumber, Spin } from "antd";
 import { CarOutlined, ExclamationCircleFilled, InfoCircleOutlined, NumberOutlined, ReloadOutlined } from "@ant-design/icons";
 import InvoiceService from "../../services/invoiceService";
 import { inr, rupees } from "./shared";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import AddressNote from "@/components/address/AddressNote";
+import { MAY_FIX_ADDRESS } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 
 const service = new InvoiceService();
 
@@ -27,7 +31,17 @@ export interface BillState {
 
 interface Billable {
   customer: { id: number; name: string | null };
-  quotation: { id: number; quotation_number: string; quotation_date: string | null; transport_charges: number; has_live_invoice: boolean };
+  quotation: {
+    id: number;
+    quotation_number: string;
+    quotation_date: string | null;
+    transport_charges: number;
+    has_live_invoice: boolean;
+    billing_ok?: boolean;
+    shipping_ok?: boolean;
+    /** What "Add address" must fill in before this can be invoiced. */
+    address_missing?: { billing: string[]; shipping: string[] };
+  };
   lines: { quotation_item_id: number; product_name: string; unit: string | null; ordered: number; sent: number; billed: number; to_bill: number; sent_not_billed: number; net_rate: number }[];
   fully_billed: boolean;
   focus_challan_id: number | null;
@@ -79,6 +93,8 @@ const BillingPanel: React.FC<{
   const [previewing, setPreviewing] = useState(false);
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
+  const { canAny } = useAccess();
+  const [fixingAddress, setFixingAddress] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -210,6 +226,12 @@ const BillingPanel: React.FC<{
   const canPickChallans = data.ready_challans.some((c) => c.billable);
   const tax = preview ? preview.totals.cgst_amount + preview.totals.sgst_amount + preview.totals.igst_amount : 0;
 
+  // An invoice needs the customer's full address. Say what's missing and fix
+  // it here (on the quotation, even a locked one — its prices don't change).
+  const gaps = q.address_missing || { billing: [], shipping: [] };
+  const addressGap = gaps.billing.length ? { what: "The billing address", missing: gaps.billing } : gaps.shipping.length ? { what: "The delivery address", missing: gaps.shipping } : null;
+  const addressMessage = /add address/i.test(previewError);
+
   const toggle = (id: number, on: boolean) => {
     if (source.challanId && id === source.challanId) return; // the one you started from stays
     setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
@@ -239,6 +261,21 @@ const BillingPanel: React.FC<{
 
   return (
     <div className="ip-bp">
+      {addressGap && (
+        <AddressNote
+          tone="bad"
+          what={addressGap.what}
+          missing={addressGap.missing}
+          why="An invoice needs the full address."
+          onFix={canAny(MAY_FIX_ADDRESS) ? () => setFixingAddress(true) : undefined}
+        />
+      )}
+      <AddressFixModal
+        open={fixingAddress}
+        target={source.challanId ? { challanId: source.challanId } : { quotationId: q.id }}
+        onClose={() => setFixingAddress(false)}
+        onSaved={() => load()}
+      />
       {!source.challanId && canPickChallans && (
         <div className="ip-pm-quick" role="radiogroup" aria-label="What to bill">
           <button type="button" role="radio" aria-checked={mode === "challans"} className={`ip-chip${mode === "challans" ? " on" : ""}`} onClick={() => setMode("challans")}>
@@ -345,7 +382,8 @@ const BillingPanel: React.FC<{
           <b>{preview ? rupees(preview.totals.grand_total) : "—"}</b>
         </div>
       </div>
-      {previewError && (
+      {/* The address note above already says it (with the button to fix it). */}
+      {previewError && !(addressGap && addressMessage) && (
         <div className="ip-pm-error" role="alert">
           <ExclamationCircleFilled /> {previewError}
         </div>

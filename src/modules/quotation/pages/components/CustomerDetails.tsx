@@ -17,6 +17,11 @@ import { getCustomers } from "@/modules/customers/redux/customerActions";
 import AddCustomerModal from "@/modules/customers/components/AddCustomerModal";
 import FormSection from "./FormSection";
 import { Avatar } from "../view/shared";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import AddressNote from "@/components/address/AddressNote";
+import type { AddressSaved, AddressTarget } from "@/components/address/addressService";
+import { MAY_FIX_ADDRESS, missingAddress } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 
 const { TextArea } = Input;
 const { Option } = Select;
@@ -135,13 +140,46 @@ const CustomerDetails = ({ docName = "quotation" }: { docName?: string }) => {
   const isBusiness = (selectedCustomer?.customer_type || pickedType) === "BUSINESS";
   const addressOptions = (selectedCustomer?.addresses || []).filter((a: any) => ADDRESS_TYPES.includes(a.address_type));
 
-  const pickAddress = (kind: "billing" | "shipping", id: any) => {
-    const address = selectedCustomer?.addresses?.find((a: any) => a.id === id);
+  const pickAddress = (kind: "billing" | "shipping", id: any, from: any = selectedCustomer) => {
+    const address = from?.addresses?.find((a: any) => Number(a.id) === Number(id));
     form.setFieldsValue({
       [`${kind}Address`]: joinAddress(address),
       [`${kind}AddressSnapshot`]: JSON.stringify(address),
-      customerGSTN: address?.gst_number || selectedCustomer?.gst_number,
+      customerGSTN: address?.gst_number || from?.gst_number,
     });
+  };
+
+  // An invoice (unlike a quotation) needs the customer's full address — say
+  // what's missing and complete it here; it's saved to the customer too.
+  const { canAny } = useAccess();
+  const [fixTarget, setFixTarget] = useState<AddressTarget | null>(null);
+  const billingAddressId = Form.useWatch("billingAddressId", form);
+  const shippingAddressId = Form.useWatch("shippingAddressId", form);
+  const addressGap = useMemo(() => {
+    if (docName !== "invoice" || !selectedCustomer?.id) return null;
+    const all: any[] = selectedCustomer.addresses || [];
+    const cid = Number(selectedCustomer.id);
+    if (!all.length) return { what: `${selectedCustomer.display_name || "This customer"}'s address`, missing: missingAddress(null), target: { customerId: cid, addressType: "BILLING" as const } };
+    const billing = all.find((a) => Number(a.id) === Number(billingAddressId));
+    const shipping = all.find((a) => Number(a.id) === Number(shippingAddressId));
+    if (billing && missingAddress(billing).length) return { what: "The billing address", missing: missingAddress(billing), target: { customerId: cid, addressId: Number(billing.id) } };
+    if (shipping && missingAddress(shipping).length) return { what: "The delivery address", missing: missingAddress(shipping), target: { customerId: cid, addressId: Number(shipping.id) } };
+    return null;
+  }, [docName, selectedCustomer, billingAddressId, shippingAddressId]);
+
+  const onAddressSaved = (saved: AddressSaved) => {
+    const row = saved.address;
+    if (!row || !selectedCustomer) return;
+    const others = (selectedCustomer.addresses || []).filter((a: any) => Number(a.id) !== Number(row.id));
+    const next = { ...selectedCustomer, addresses: [...others, row] };
+    setSelectedCustomer(next);
+    // A new address is used on both sides when none was picked; a completed one refreshes wherever it's picked.
+    const bId = billingAddressId ?? row.id;
+    const sId = shippingAddressId ?? row.id;
+    form.setFieldsValue({ billingAddressId: bId, shippingAddressId: sId });
+    if (Number(bId) === Number(row.id)) pickAddress("billing", row.id, next);
+    if (Number(sId) === Number(row.id)) pickAddress("shipping", row.id, next);
+    if (row.state && !form.getFieldValue("placeOfOrder")) form.setFieldsValue({ placeOfOrder: row.state });
   };
 
   return (
@@ -282,7 +320,18 @@ const CustomerDetails = ({ docName = "quotation" }: { docName?: string }) => {
             </div>
           ))}
         </div>
+        {addressGap && (
+          <AddressNote
+            tone="bad"
+            what={addressGap.what}
+            missing={addressGap.missing}
+            why="An invoice needs the full address."
+            onFix={canAny(MAY_FIX_ADDRESS) ? () => setFixTarget(addressGap.target) : undefined}
+            fixLabel={addressGap.missing.length >= 4 ? "Add address" : "Complete address"}
+          />
+        )}
       </FormSection>
+      <AddressFixModal open={!!fixTarget} target={fixTarget} onClose={() => setFixTarget(null)} onSaved={onAddressSaved} />
       <AddCustomerModal open={openCustomerModal} onClose={() => setOpenCustomerModal(false)} />
     </>
   );

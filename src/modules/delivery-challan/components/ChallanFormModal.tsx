@@ -36,6 +36,11 @@ import ProductService from "@/modules/products/redux";
 import { challanService } from "../services/challanService";
 import { createChallan, updateChallan } from "../redux/challanActions";
 import SeriesField from "../../numbering/SeriesField";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import AddressNote from "@/components/address/AddressNote";
+import type { AddressSaved, AddressTarget } from "@/components/address/addressService";
+import { MAY_FIX_ADDRESS, missingAddress, shipTo } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 import {
   loadWarehouses,
   CHALLAN_REASONS,
@@ -127,6 +132,14 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
   // snapshots whenever customer/address ids are sent, so they are only sent
   // when the user actually changed them.
   const initialConsignee = useRef<Record<string, any>>({});
+  // "Add address": the dialog's target, the address it saved (shown until the
+  // data reloads), and whether a picked address was completed in place (an
+  // edit then re-sends the ids so the server copies the completed address).
+  const { canAny } = useAccess();
+  const mayFixAddress = canAny(MAY_FIX_ADDRESS);
+  const [fixTarget, setFixTarget] = useState<AddressTarget | null>(null);
+  const [fixedSnap, setFixedSnap] = useState<{ billing: any; shipping: any } | null>(null);
+  const addressTouched = useRef(false);
 
   const [customerOptions, setCustomerOptions] = useState<any[]>([]);
   const [customerLoading, setCustomerLoading] = useState(false);
@@ -196,6 +209,9 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
     setProducts([]);
     setInitError(null);
     initialConsignee.current = {};
+    setFixTarget(null);
+    setFixedSnap(null);
+    addressTouched.current = false;
 
     const init = async () => {
       setInitLoading(true);
@@ -381,6 +397,72 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
   const billingAddr = customerAddresses.find((a) => Number(a.id) === Number(billingId));
   const shippingAddr = customerAddresses.find((a) => Number(a.id) === Number(shippingId));
 
+  // ─── Where the goods go — the server refuses a challan without it ─────────
+  // From a quotation: the quotation's address (fixing it there fixes this
+  // challan too). Otherwise: the picked address, or — on an old draft whose
+  // address isn't in the customer's book any more — the challan's own copy.
+  const delivery = useMemo((): { snap: any; target: AddressTarget } | null => {
+    if (isTransfer) return null;
+    if (quotationMode) {
+      const src = fixedSnap
+        ? { billing_address_snapshot: fixedSnap.billing, shipping_address_snapshot: fixedSnap.shipping }
+        : quotation || challan;
+      if (!src) return null;
+      const target: AddressTarget = quotation ? { quotationId: Number(quotation.id) } : { challanId: Number(challan.id) };
+      return { snap: shipTo(src.shipping_address_snapshot, src.billing_address_snapshot), target };
+    }
+    if (!selectedCustomer?.id) return null;
+    const picked = shippingAddr || billingAddr;
+    if (picked) return { snap: picked, target: { customerId: Number(selectedCustomer.id), addressId: Number(picked.id) } };
+    if (isEdit && challan && Number(challan.customer_id) === Number(selectedCustomer.id) && !billingId && !shippingId) {
+      const src = fixedSnap ? { billing_address_snapshot: fixedSnap.billing, shipping_address_snapshot: fixedSnap.shipping } : challan;
+      return { snap: shipTo(src.shipping_address_snapshot, src.billing_address_snapshot), target: { challanId: Number(challan.id) } };
+    }
+    // No address picked (or none on file): add one to the customer.
+    return { snap: null, target: { customerId: Number(selectedCustomer.id), addressType: "BILLING" } };
+  }, [isTransfer, quotationMode, fixedSnap, quotation, challan, selectedCustomer, shippingAddr, billingAddr, isEdit, billingId, shippingId]);
+  const deliveryMissing = delivery ? missingAddress(delivery.snap) : [];
+  const noAddressOnFile = !!delivery && !quotationMode && "customerId" in delivery.target && !customerAddresses.length;
+
+  const onAddressSaved = async (saved: AddressSaved) => {
+    if (saved.billing || saved.shipping) {
+      // A quotation or this challan was fixed on the server.
+      setFixedSnap({ billing: saved.billing, shipping: saved.shipping });
+      if (quotation) setQuotation({ ...quotation, billing_address_snapshot: saved.billing, shipping_address_snapshot: saved.shipping });
+    }
+    if (saved.address && selectedCustomer?.id) {
+      // The customer's address book changed: reload it and use the address.
+      addressTouched.current = true;
+      try {
+        const res = await customerService.getCustomerDetails(selectedCustomer.id);
+        setSelectedCustomer({ ...selectedCustomer, ...(res?.data?.data || {}) });
+      } catch {
+        setSelectedCustomer({ ...selectedCustomer, addresses: [...customerAddresses.filter((a) => Number(a.id) !== Number(saved.address.id)), saved.address] });
+      }
+      const id = Number(saved.address.id);
+      form.setFieldsValue({
+        billing_address_id: billingId ?? id,
+        shipping_address_id: shippingId ?? id,
+      });
+    }
+    const state = saved.address?.state || saved.shipping?.state || saved.billing?.state;
+    if (state && !form.getFieldValue("place_of_supply")) form.setFieldsValue({ place_of_supply: state });
+  };
+
+  const addressNote =
+    delivery && deliveryMissing.length > 0 ? (
+      <div style={{ marginBottom: 12 }}>
+        <AddressNote
+          tone="bad"
+          missing={deliveryMissing}
+          what={noAddressOnFile ? `${selectedCustomer?.display_name || "This customer"}'s address` : "The delivery address"}
+          why="A challan needs the full address before the goods can leave."
+          onFix={mayFixAddress ? () => setFixTarget(delivery.target) : undefined}
+          fixLabel={noAddressOnFile || deliveryMissing.length >= 4 ? "Add address" : "Complete address"}
+        />
+      </div>
+    ) : null;
+
   // ─── Product pick (auto-fill) ──────────────────────────────────────────────
   const productOptions = useMemo(
     () =>
@@ -440,6 +522,10 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
       message.error("Add at least one item");
       return;
     }
+    if (deliveryMissing.length) {
+      message.error("Add the delivery address first — use “Add address” above");
+      return;
+    }
 
     const transfer = values.reason === "STOCK_TRANSFER";
     const optionalHeader = {
@@ -492,6 +578,8 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
             !same(values.customer_id, init.customer_id) ||
             !same(values.billing_address_id, init.billing_address_id) ||
             !same(values.shipping_address_id, init.shipping_address_id) ||
+            // A picked address completed in place: re-send it so the copy updates.
+            addressTouched.current ||
             challan?.reason === "STOCK_TRANSFER";
           if (changed) {
             payload.customer_id = values.customer_id ?? null;
@@ -580,6 +668,7 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
               </span>
             </div>
           )}
+          {quotationMode && addressNote}
           {noRemaining && (
             <div className="ip-pm-error soft" role="status" style={{ marginBottom: 12 }}>
               <ExclamationCircleFilled /> Every item of this quotation has already gone out on other challans.
@@ -659,6 +748,7 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
                   </Form.Item>
                 </Col>
               </Row>
+              {addressNote}
             </>
           )}
 
@@ -920,12 +1010,14 @@ const ChallanFormModal: React.FC<Props> = ({ open, onClose, onSaved, challan, qu
         <button
           type="button"
           className="qp-btn primary"
-          disabled={saving || initLoading || !!initError || !!noRemaining}
+          disabled={saving || initLoading || !!initError || !!noRemaining || deliveryMissing.length > 0}
+          title={deliveryMissing.length ? "Add the delivery address first" : undefined}
           onClick={() => form.submit()}
         >
           {saving ? "Saving…" : isEdit ? "Save changes" : "Create challan"}
         </button>
       </div>
+      <AddressFixModal open={!!fixTarget} target={fixTarget} onClose={() => setFixTarget(null)} onSaved={onAddressSaved} />
     </Modal>
   );
 };

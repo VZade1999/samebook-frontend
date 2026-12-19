@@ -20,6 +20,9 @@ import InvoiceService from "../../services/invoiceService";
 import { ASYNC_GENERATE_INVOICE_SUCCESS } from "../../redux/invoiceActions";
 import { Avatar, count, errorText, inr, rupees, shortDate } from "./shared";
 import BillingPanel, { type BillState } from "./BillingPanel";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import { MAY_FIX_ADDRESS, andList } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 
 const service = new InvoiceService();
 
@@ -46,6 +49,8 @@ export interface EligibleQuotation {
   items_count: number;
   billing_ok: boolean;
   shipping_ok: boolean;
+  /** What "Add address" must fill in before it can be invoiced. */
+  address_missing?: { billing: string[]; shipping: string[] };
   /** Already has an invoice (a quotation can have several). */
   has_invoice?: boolean;
   /** Value not billed yet (before GST). */
@@ -61,12 +66,15 @@ const NewInvoiceModal: React.FC<{
   presetQuotationId?: number | null;
   onCancel: () => void;
   onCreated: (invoice: any) => void;
-  /** Open the quotation so its missing address can be filled in. */
-  onFixQuotation: (q: EligibleQuotation) => void;
   /** Make an invoice without a quotation (the full editor). */
   onDirect?: () => void;
-}> = ({ open, presetQuotationId, onCancel, onCreated, onFixQuotation, onDirect }) => {
+}> = ({ open, presetQuotationId, onCancel, onCreated, onDirect }) => {
   const dispatch = useDispatch();
+  // A quotation whose address is incomplete: "Add address" fills it in here
+  // (the quotation itself may be locked by its challans — that's fine).
+  const { canAny } = useAccess();
+  const mayFixAddress = canAny(MAY_FIX_ADDRESS);
+  const [fixing, setFixing] = useState<EligibleQuotation | null>(null);
   const [form] = Form.useForm();
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState<EligibleQuotation[]>([]);
@@ -307,10 +315,19 @@ const NewInvoiceModal: React.FC<{
                   </button>
                   {blocked && (
                     <div className="ip-ni-fix">
-                      <ExclamationCircleFilled /> {!q.billing_ok && !q.shipping_ok ? "Billing and shipping addresses are" : !q.billing_ok ? "Billing address is" : "Shipping address is"} incomplete.
-                      <button type="button" onClick={() => onFixQuotation(q)}>
-                        <EditOutlined /> Fix in the quotation
-                      </button>
+                      <ExclamationCircleFilled />{" "}
+                      {(() => {
+                        const gaps = q.address_missing?.billing.length ? q.address_missing.billing : q.address_missing?.shipping || [];
+                        const whose = !q.billing_ok ? "The address" : "The delivery address";
+                        return gaps.length && gaps.length < 4 ? `${whose} has no ${andList(gaps)}.` : `${whose} isn't filled in yet.`;
+                      })()}
+                      {mayFixAddress ? (
+                        <button type="button" onClick={() => setFixing(q)}>
+                          <EditOutlined /> Add address
+                        </button>
+                      ) : (
+                        " Ask someone who can edit customers to add it."
+                      )}
                     </div>
                   )}
                 </div>
@@ -406,6 +423,22 @@ const NewInvoiceModal: React.FC<{
           </button>
         </div>
       </div>
+      <AddressFixModal
+        open={!!fixing}
+        target={fixing ? { quotationId: fixing.id } : null}
+        onClose={() => setFixing(null)}
+        onSaved={async () => {
+          // Reload the list, then pick the quotation that can be invoiced now.
+          const id = fixing?.id;
+          await load(search.trim());
+          if (id) {
+            setPicked(null);
+            setPickedId(id);
+            setBill(null);
+            setError("");
+          }
+        }}
+      />
     </Modal>
   );
 };

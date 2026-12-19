@@ -459,6 +459,11 @@ const ChallanPage = () => {
     onCopyNumber: () => drawerC && copyNumber(drawerC),
     onOpenQuotation: canQuotations && drawerC?.quotation_number ? () => openQuotation(drawerC) : undefined,
     onOpenInvoice: canInvoices && drawerC?.invoice_id ? () => openInvoice(drawerC) : undefined,
+    // "Add address" changed this challan (and maybe its quotation's other challans).
+    onAddressFixed: () => {
+      if (drawerC) reloadIfOpen(Number(drawerC.id));
+      fetchList();
+    },
     busy: !!drawerC && busyId === drawerC.id,
     downloading: !!drawerC && downloadingId === drawerC.id,
   };

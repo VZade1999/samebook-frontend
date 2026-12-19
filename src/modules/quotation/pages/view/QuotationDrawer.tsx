@@ -49,6 +49,10 @@ import { discountBreakdown, placeOfSupplyText } from "@/utils/pdf/pdfData";
 import { parseJson } from "@/utils/pdf/pdfFormat";
 import { useNavigate } from "react-router-dom";
 import QuotationPurchases, { useCanOrderFor } from "@/modules/purchases/QuotationPurchases";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import AddressNote from "@/components/address/AddressNote";
+import { MAY_FIX_ADDRESS, missingAddress, shipTo } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 import { ShareToChatButton } from "@/modules/connect/ShareToChat";
 
 export interface DrawerActions {
@@ -75,6 +79,8 @@ export interface DrawerActions {
   /** Add / change the customer's PO (approved and not yet invoiced). */
   canEditPo?: boolean;
   onEditPo?: () => void;
+  /** After "Add address" saved: reload the quotation. */
+  onAddressFixed?: () => void;
   acting: boolean;
   reopening: boolean;
   downloading: boolean;
@@ -141,6 +147,7 @@ const ACTION_META: Record<string, { label: string; icon: React.ReactNode; tone: 
   REOPENED: { label: "Reopened", icon: <UndoOutlined />, tone: "var(--qp-accent)" },
   DELETED: { label: "Deleted", icon: <DeleteOutlined />, tone: "var(--qp-rejected)" },
   INVOICED: { label: "Invoice made", icon: <FileDoneOutlined />, tone: "var(--qp-invoiced)" },
+  ADDRESS_ADDED: { label: "Address filled in", icon: <EnvironmentOutlined />, tone: "var(--qp-accent)" },
 };
 const actionMeta = (type?: string) =>
   ACTION_META[String(type || "").toUpperCase()] || { label: String(type || "Updated").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()), icon: <HistoryOutlined />, tone: "var(--qp-draft)" };
@@ -206,6 +213,15 @@ const QuotationDrawer: React.FC<{
   const canOrder = useCanOrderFor(q);
 
   const closed = !!q && isClosed(q);
+  // A quotation may go out without an address; a challan or an invoice can't.
+  // Say so early (softly), with the button that fills it in — it works on a
+  // locked quotation too, because its items and prices don't change.
+  const { canAny } = useAccess();
+  const [fixingAddress, setFixingAddress] = React.useState(false);
+  const billingGaps = q ? missingAddress(q.billing_address_snapshot) : [];
+  const shippingGaps = q ? missingAddress(shipTo(q.shipping_address_snapshot, q.billing_address_snapshot)) : [];
+  const addressGaps = billingGaps.length ? billingGaps : shippingGaps;
+  const showAddressNote = !!q && !closed && q.status !== "DELETED" && !!q.customer_id && addressGaps.length > 0;
   const closeEvent = timeline.find((e) => e.action_type === q?.status);
   const closedBy = closeEvent?.changed_by_user ? personName(closeEvent.changed_by_user) : "";
 
@@ -296,6 +312,16 @@ const QuotationDrawer: React.FC<{
           <div className="qd-addr">{joinAddr(shipping) || <span className="qd-muted">No shipping address</span>}</div>
         </div>
       </div>
+      {showAddressNote && (
+        <div style={{ marginBottom: 12 }}>
+          <AddressNote
+            missing={addressGaps}
+            what={billingGaps.length ? "The customer's address" : "The delivery address"}
+            why="That's fine for a quotation — a challan or an invoice needs it."
+            onFix={canAny(MAY_FIX_ADDRESS) && !fromCache ? () => setFixingAddress(true) : undefined}
+          />
+        </div>
+      )}
       {(business.businessName || business.businessAddress) && (
         <div className="qd-card">
           <h4>
@@ -650,6 +676,12 @@ const QuotationDrawer: React.FC<{
           <Spin />
         </div>
       )}
+      <AddressFixModal
+        open={fixingAddress}
+        target={q?.id ? { quotationId: Number(q.id) } : null}
+        onClose={() => setFixingAddress(false)}
+        onSaved={() => a.onAddressFixed?.()}
+      />
     </Drawer>
   );
 };

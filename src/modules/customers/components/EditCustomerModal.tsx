@@ -4,6 +4,7 @@ import { DeleteOutlined, PlusOutlined, LockOutlined, BankOutlined, UserOutlined,
 import { useDispatch, useSelector } from "react-redux";
 import { updateCustomer } from "../redux/customerActions";
 import { indianStates } from "@/utils/masterData/stata";
+import { isIndia, pinOk } from "@/utils/address";
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -289,9 +290,10 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({ open, onClose, cu
         contacts: customer.contacts?.length
           ? customer.contacts
           : [{ is_primary: true }],
+        // An empty country means India — shown so, and saved so.
         addresses: customer.addresses?.length
-          ? customer.addresses
-          : [{ address_type: "BILLING", is_primary: true }],
+          ? customer.addresses.map((a: any) => ({ ...a, country: a.country || "India" }))
+          : [{ address_type: "BILLING", is_primary: true, country: "India" }],
       });
     }
   }, [open, customer, form]);
@@ -656,7 +658,7 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({ open, onClose, cu
                             <Form.Item {...restField} label="Country" name={[name, "country"]}>
                               <Input placeholder="Country" />
                             </Form.Item>
-                            <Form.Item {...restField} label="Postal Code" name={[name, "postal_code"]}>
+                            <Form.Item {...restField} label="Postal Code" name={[name, "postal_code"]} rules={[({ getFieldValue }) => ({ validator: (_: any, v: any) => (!v || !isIndia(getFieldValue(["addresses", name, "country"])) || pinOk(v) ? Promise.resolve() : Promise.reject(new Error("PIN code should be 6 digits"))) })]}>
                               <Input placeholder="6-digit code" />
                             </Form.Item>
                           </div>
@@ -690,6 +692,7 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({ open, onClose, cu
                         add({
                           address_type: fields.length === 0 ? "BILLING" : "SHIPPING",
                           is_primary: false,
+                          country: "India",
                         });
                       }}
                     >

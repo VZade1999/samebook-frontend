@@ -4,6 +4,7 @@ import { DeleteOutlined, PlusOutlined, BankOutlined, UserOutlined } from "@ant-d
 import { useDispatch, useSelector } from "react-redux";
 import { createCustomer } from "../redux/customerActions";
 import { indianStates } from "@/utils/masterData/stata";
+import { isIndia, pinOk } from "@/utils/address";
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -450,7 +451,7 @@ const AddCustomerModal: React.FC<AddCustomerModalProps> = ({ open, onClose }) =>
               initialValues={{
                 customer_type: "INDIVIDUAL",
                 contacts: [{ is_primary: true }],
-                addresses: [{ address_type: "BILLING", is_primary: true }],
+                addresses: [{ address_type: "BILLING", is_primary: true, country: "India" }],
               }}
             >
 
@@ -797,6 +798,7 @@ const AddCustomerModal: React.FC<AddCustomerModalProps> = ({ open, onClose }) =>
                                 {...restField}
                                 label="Postal Code"
                                 name={[name, "postal_code"]}
+                                rules={[({ getFieldValue }) => ({ validator: (_: any, v: any) => (!v || !isIndia(getFieldValue(["addresses", name, "country"])) || pinOk(v) ? Promise.resolve() : Promise.reject(new Error("PIN code should be 6 digits"))) })]}
                               >
                                 <Input placeholder="PIN code" />
                               </Form.Item>
@@ -831,7 +833,7 @@ const AddCustomerModal: React.FC<AddCustomerModalProps> = ({ open, onClose }) =>
                           if (customerType === "INDIVIDUAL") {
                             addressType = fields.length === 0 ? "BILLING" : "SHIPPING";
                           }
-                          add({ address_type: addressType, is_primary: false });
+                          add({ address_type: addressType, is_primary: false, country: "India" });
                         }}
                       >
                         <PlusOutlined style={{ fontSize: 12 }} />

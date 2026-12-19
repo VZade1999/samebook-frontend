@@ -34,6 +34,10 @@ import { addressLines, companyAddressLines, companyGstin, warehouseAddressLines 
 import { dispatchHint } from "./ChallanList";
 import LinkedDocuments from "@/modules/document-links/LinkedDocuments";
 import type { Lot } from "@/modules/document-links/types";
+import AddressFixModal from "@/components/address/AddressFixModal";
+import AddressNote from "@/components/address/AddressNote";
+import { MAY_FIX_ADDRESS, missingAddress, shipTo } from "@/utils/address";
+import { useAccess } from "@/permissions/useAccess";
 import {
   Avatar,
   StagePill,
@@ -72,6 +76,8 @@ export interface DrawerActions {
   onDelete: () => void;
   onDownload: (valued?: boolean) => void;
   onCopyNumber: () => void;
+  /** After "Add address" saved: reload the challan. */
+  onAddressFixed?: () => void;
   onOpenQuotation?: () => void;
   onOpenInvoice?: () => void;
   busy: boolean;
@@ -98,6 +104,7 @@ const ACTION_META: Record<string, { label: string; icon: React.ReactNode; tone: 
   DELIVERED: { label: "Delivered", icon: <CheckCircleFilled />, tone: "var(--dc-delivered)" },
   INVOICED: { label: "Invoiced", icon: <FileDoneOutlined />, tone: "var(--dc-invoiced)" },
   AGAINST_INVOICE: { label: "Sent against invoice", icon: <FileDoneOutlined />, tone: "var(--dc-invoiced)" },
+  ADDRESS_ADDED: { label: "Delivery address filled in", icon: <EditOutlined />, tone: "var(--qp-accent)" },
   CANCELLED: { label: "Cancelled", icon: <StopOutlined />, tone: "var(--qp-bad)" },
   DELETED: { label: "Deleted", icon: <DeleteOutlined />, tone: "var(--qp-bad)" },
 };
@@ -152,6 +159,7 @@ const Timeline: React.FC<{ items: any[] }> = ({ items }) =>
               {it.action === "DISPATCHED" && (
                 <span className="qd-tl-reason">{v.stock_moved ? "Stock moved out of the warehouse" : "No stock moved"}</span>
               )}
+              {it.action === "ADDRESS_ADDED" && v.delivery && <span className="qd-tl-reason">{v.delivery}</span>}
               {it.action === "AGAINST_INVOICE" && v.invoice_number && (
                 <span className="qd-tl-reason">Billed first on {v.invoice_number} — this is one lot</span>
               )}
@@ -238,6 +246,15 @@ const ChallanDrawer: React.FC<{
   const cancelReason = parseJsonField(cancelLog?.new_value)?.reason;
   const itemsCount = items.length || Number(c?.items_count || 0);
   const onRoadDays = stage === "transit" ? daysSince(c?.dispatched_at, today) : null;
+
+  // A customer challan that isn't billed yet needs a complete delivery address
+  // to be dispatched and invoiced — "Add address" fills it in right here.
+  const { canAny } = useAccess();
+  const [fixingAddress, setFixingAddress] = React.useState(false);
+  const addressGaps =
+    c && !transfer && c.customer_id && !Number(c.invoice_id) && ["draft", "transit", "delivered"].includes(stage)
+      ? missingAddress(shipTo(c.shipping_address_snapshot, c.billing_address_snapshot))
+      : [];
 
   // Track: made → sent → delivered (→ invoiced for goods that get billed:
   // from a quotation, or a sale without one; a lot was billed before it left).
@@ -337,6 +354,17 @@ const ChallanDrawer: React.FC<{
 
   const overview = c && (
     <>
+      {addressGaps.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <AddressNote
+            tone="bad"
+            missing={addressGaps}
+            what="The delivery address"
+            why={stage === "draft" ? "It can't be dispatched or invoiced until it's filled in." : "It can't be invoiced until it's filled in."}
+            onFix={canAny(MAY_FIX_ADDRESS) && !fromCache ? () => setFixingAddress(true) : undefined}
+          />
+        </div>
+      )}
       {/* The quotation this challan came from, its sibling challans and the invoice. */}
       <LinkedDocuments
         type="challan"
@@ -654,6 +682,12 @@ const ChallanDrawer: React.FC<{
           <Spin />
         </div>
       )}
+      <AddressFixModal
+        open={fixingAddress}
+        target={c?.id ? { challanId: Number(c.id) } : null}
+        onClose={() => setFixingAddress(false)}
+        onSaved={() => a.onAddressFixed?.()}
+      />
     </Drawer>
   );
 };

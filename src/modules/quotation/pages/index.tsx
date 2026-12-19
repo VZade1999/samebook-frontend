@@ -675,6 +675,14 @@ const QuotationPage = () => {
     },
     onClose: () => drawerQ && setClosingQ(drawerQ),
     onReopen: () => drawerQ && reopen(drawerQ),
+    // "Add address" saved: show the new address and its history entry.
+    onAddressFixed: () => {
+      if (!drawerQ) return;
+      dispatch(getQuotationDetails(drawerQ.id));
+      dispatch(getQuotationHistory(drawerQ.id));
+      dispatch(getQuotationTimeline(drawerQ.id));
+      fetchList();
+    },
     reopening: !!drawerQ && reopeningId === drawerQ.id,
     acting: !!drawerQ && actingId === drawerQ.id && actionLoading,
     downloading: !!drawerQ && downloadingQuotationId === drawerQ.id,

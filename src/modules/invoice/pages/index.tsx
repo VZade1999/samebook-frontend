@@ -692,7 +692,6 @@ const InvoicePage = () => {
           setNewOpen(false);
           if (inv?.id) openDetails(Number(inv.id));
         }}
-        onFixQuotation={(q) => navigate(`/app/quotation?q=${encodeURIComponent(q.quotation_number)}`)}
         onDirect={can("invoices.create") ? () => openDirect() : undefined}
       />
     </div>
